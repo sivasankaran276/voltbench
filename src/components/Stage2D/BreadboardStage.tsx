@@ -65,6 +65,8 @@ const LED_PALETTE: Record<string, { body: string; glow: string; core: string }> 
 };
 
 const LABEL_COLS = [1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60] as const;
+const SVG_MONO_FONT = "'JetBrains Mono', ui-monospace, Consolas, monospace";
+const SVG_TABULAR_STYLE = { fontVariantNumeric: 'tabular-nums' } as const;
 
 /** Static high-craft aluminum mounting plate + 60-col solderless breadboard chassis (memoized once). */
 const StaticBreadboardChassis = memo(function StaticBreadboardChassis() {
@@ -208,7 +210,7 @@ const StaticBreadboardChassis = memo(function StaticBreadboardChassis() {
       {[BB_BODY.x + 22, BB_BODY.x + BB_BODY.width - 22].map((sx, i) => (
         <g
           key={i}
-          fontFamily="ui-monospace, Consolas, monospace"
+          fontFamily={SVG_MONO_FONT}
           fontSize="11"
           fontWeight="700"
           textAnchor="middle"
@@ -286,11 +288,12 @@ const StaticBreadboardChassis = memo(function StaticBreadboardChassis() {
 
       {/* Column Numbers (1, 5, 10, ..., 60) top & bottom */}
       <g
-        fontFamily="ui-monospace, Consolas, monospace"
+        fontFamily={SVG_MONO_FONT}
         fontSize="8.5"
         fontWeight="600"
         fill="#525d6b"
         textAnchor="middle"
+        style={SVG_TABULAR_STYLE}
       >
         {LABEL_COLS.map((c) => {
           const x = BB_COL_START_X + (c - 1) * BB_COL_PITCH;
@@ -309,7 +312,7 @@ const StaticBreadboardChassis = memo(function StaticBreadboardChassis() {
 
       {/* Row Letters (J..F and E..A) left & right */}
       <g
-        fontFamily="ui-monospace, Consolas, monospace"
+        fontFamily={SVG_MONO_FONT}
         fontSize="8.5"
         fontWeight="700"
         fill="#525d6b"
@@ -556,9 +559,10 @@ function TactileResistor({
           x={center.x + (placement.labelOffset?.x ?? 0)}
           y={center.y + (placement.labelOffset?.y ?? -24)}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="11.5"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="11"
           fontWeight="700"
+          style={SVG_TABULAR_STYLE}
           fill={isOverheated ? '#fca5a5' : '#1e293b'}
           stroke={isOverheated ? '#450a0a' : '#f8fafc'}
           strokeWidth="3"
@@ -584,8 +588,9 @@ function TactileResistor({
               x="0"
               y="4.2"
               textAnchor="middle"
+              fontFamily={SVG_MONO_FONT}
               fontSize="10.5"
-              fontWeight="900"
+              fontWeight="800"
               fill="#0f172a"
             >
               !
@@ -594,9 +599,9 @@ function TactileResistor({
           {/* Power callout pill below resistor */}
           <g transform={`translate(${center.x}, ${center.y + 34})`}>
             <rect
-              x="-58"
+              x="-66"
               y="-15"
-              width="116"
+              width="132"
               height="30"
               rx="5"
               fill={isOverheated ? 'rgba(69, 10, 10, 0.94)' : 'rgba(24, 24, 27, 0.92)'}
@@ -608,9 +613,10 @@ function TactileResistor({
               x="0"
               y="-2.5"
               textAnchor="middle"
-              fontFamily="ui-monospace, Consolas, monospace"
-              fontSize="9.8"
+              fontFamily={SVG_MONO_FONT}
+              fontSize="9.5"
               fontWeight="700"
+              style={SVG_TABULAR_STYLE}
               fill={isOverheated ? '#fecaca' : '#fde68a'}
             >
               Power: {formatPower(power)}
@@ -619,12 +625,13 @@ function TactileResistor({
               x="0"
               y="9.5"
               textAnchor="middle"
-              fontFamily="ui-monospace, Consolas, monospace"
-              fontSize="8.8"
+              fontFamily={SVG_MONO_FONT}
+              fontSize="8.5"
               fontWeight="600"
+              style={SVG_TABULAR_STYLE}
               fill={isOverheated ? '#f87171' : '#fbbf24'}
             >
-              {rated.toFixed(2)}W max {isOverheated ? '· OVERHEAT' : ''}
+              {rated.toFixed(2)} W max {isOverheated ? '· OVERHEAT' : ''}
             </text>
           </g>
         </g>
@@ -727,11 +734,12 @@ function TactileCapacitor({
         textAnchor="middle"
         dominantBaseline="central"
         transform={`rotate(-90, ${center.x - 4}, ${center.y + 4})`}
-        fontFamily="ui-monospace, Consolas, monospace"
-        fontSize="10.5"
+        fontFamily={SVG_MONO_FONT}
+        fontSize="10"
         fontWeight="700"
+        style={SVG_TABULAR_STYLE}
         fill="#e2e8f0"
-        letterSpacing="0.4"
+        letterSpacing="0.3"
       >
         {formatCapacitance(comp.capacitance).replace(' ', '')}
       </text>
@@ -802,9 +810,9 @@ function TactileCapacitor({
           <text
             x={center.x - 19}
             y={center.y - 10}
-            fontFamily="ui-monospace, Consolas, monospace"
+            fontFamily={SVG_MONO_FONT}
             fontSize="12"
-            fontWeight="800"
+            fontWeight="700"
             fill="#67e8f9"
           >
             +
@@ -817,9 +825,10 @@ function TactileCapacitor({
         x={center.x + (placement.labelOffset?.x ?? 0)}
         y={center.y + (placement.labelOffset?.y ?? -50)}
         textAnchor="middle"
-        fontFamily="ui-monospace, Consolas, monospace"
-        fontSize="11.5"
+        fontFamily={SVG_MONO_FONT}
+        fontSize="11"
         fontWeight="700"
+        style={SVG_TABULAR_STYLE}
         fill="#1e293b"
         stroke="#f8fafc"
         strokeWidth="3"
@@ -833,9 +842,9 @@ function TactileCapacitor({
       {!enabled && (
         <g transform={`translate(${center.x}, ${center.y})`} pointerEvents="none">
           <rect
-            x="-34"
+            x="-36"
             y="-10"
-            width="68"
+            width="72"
             height="20"
             rx="4"
             fill="rgba(15, 23, 42, 0.92)"
@@ -846,9 +855,9 @@ function TactileCapacitor({
             x="0"
             y="3.5"
             textAnchor="middle"
-            fontFamily="ui-monospace, Consolas, monospace"
-            fontSize="9"
-            fontWeight="800"
+            fontFamily={SVG_MONO_FONT}
+            fontSize="8.8"
+            fontWeight="700"
             fill="#fcd34d"
           >
             OFF · OPEN
@@ -1015,8 +1024,8 @@ function TactileDiode({
         x={center.x + (placement.labelOffset?.x ?? 0)}
         y={center.y + (placement.labelOffset?.y ?? -20)}
         textAnchor="middle"
-        fontFamily="ui-monospace, Consolas, monospace"
-        fontSize="10.5"
+        fontFamily={SVG_MONO_FONT}
+        fontSize="10.2"
         fontWeight="700"
         fill={conducting ? '#b45309' : '#334155'}
         stroke="#f8fafc"
@@ -1204,9 +1213,10 @@ function TactileLed({
         x={center.x + (placement.labelOffset?.x ?? 0)}
         y={center.y + (placement.labelOffset?.y ?? -32)}
         textAnchor="middle"
-        fontFamily="ui-monospace, Consolas, monospace"
-        fontSize="11.5"
+        fontFamily={SVG_MONO_FONT}
+        fontSize="11"
         fontWeight="700"
+        style={SVG_TABULAR_STYLE}
         fill={burned ? '#fca5a5' : '#1e293b'}
         stroke={burned ? '#450a0a' : '#f8fafc'}
         strokeWidth="3"
@@ -1220,9 +1230,9 @@ function TactileLed({
       {burned && (
         <g transform={`translate(${center.x}, ${center.y + 34})`} pointerEvents="none">
           <rect
-            x="-64"
+            x="-70"
             y="-12"
-            width="128"
+            width="140"
             height="24"
             rx="5"
             fill="rgba(69, 10, 10, 0.95)"
@@ -1233,12 +1243,13 @@ function TactileLed({
             x="0"
             y="3.5"
             textAnchor="middle"
-            fontFamily="ui-monospace, Consolas, monospace"
-            fontSize="9.2"
-            fontWeight="800"
+            fontFamily={SVG_MONO_FONT}
+            fontSize="9"
+            fontWeight="700"
+            style={SVG_TABULAR_STYLE}
             fill="#fecaca"
           >
-            BURNED · &gt;{(maxI * 1000).toFixed(0)}mA MAX
+            BURNED · &gt;{(maxI * 1000).toFixed(0)} mA MAX
           </text>
         </g>
       )}
@@ -1371,11 +1382,11 @@ function TactileDip8Ic({
         x={cx + 3}
         y={cy - 3}
         textAnchor="middle"
-        fontFamily="ui-monospace, Consolas, monospace"
-        fontSize="10.5"
+        fontFamily={SVG_MONO_FONT}
+        fontSize="10"
         fontWeight="700"
         fill="#cbd5e1"
-        letterSpacing="0.8"
+        letterSpacing="0.6"
       >
         {placement.partCode ?? 'LM741'}
       </text>
@@ -1383,9 +1394,9 @@ function TactileDip8Ic({
         x={cx + 3}
         y={cy + 9}
         textAnchor="middle"
-        fontFamily="ui-monospace, Consolas, monospace"
-        fontSize="7.5"
-        fill="#64748b"
+        fontFamily={SVG_MONO_FONT}
+        fontSize="7.2"
+        fill="#94a3b8"
       >
         {comp.id} · DIP-8
       </text>
@@ -1403,9 +1414,9 @@ function TactileDip8Ic({
           <text
             x={cx - 11}
             y={cy - 4}
-            fontFamily="ui-monospace, Consolas, monospace"
+            fontFamily={SVG_MONO_FONT}
             fontSize="9"
-            fontWeight="800"
+            fontWeight="700"
             fill="#67e8f9"
           >
             −
@@ -1413,9 +1424,9 @@ function TactileDip8Ic({
           <text
             x={cx - 11}
             y={cy + 9}
-            fontFamily="ui-monospace, Consolas, monospace"
+            fontFamily={SVG_MONO_FONT}
             fontSize="9"
-            fontWeight="800"
+            fontWeight="700"
             fill="#67e8f9"
           >
             +
@@ -1427,9 +1438,9 @@ function TactileDip8Ic({
       {isClipping && (
         <g transform={`translate(${cx}, ${cy + 36})`} pointerEvents="none">
           <rect
-            x="-52"
+            x="-56"
             y="-11"
-            width="104"
+            width="112"
             height="22"
             rx="4"
             fill="rgba(69, 26, 3, 0.94)"
@@ -1440,9 +1451,9 @@ function TactileDip8Ic({
             x="0"
             y="3.5"
             textAnchor="middle"
-            fontFamily="ui-monospace, Consolas, monospace"
-            fontSize="9"
-            fontWeight="800"
+            fontFamily={SVG_MONO_FONT}
+            fontSize="8.8"
+            fontWeight="700"
             fill="#fde68a"
           >
             {readout?.opAmpRegion === 'sat_pos' ? 'CLIP +RAIL' : 'CLIP −RAIL'}
@@ -1555,8 +1566,8 @@ function TactileSwitch({
         x={center.x + (placement.labelOffset?.x ?? 0)}
         y={center.y + (placement.labelOffset?.y ?? -26)}
         textAnchor="middle"
-        fontFamily="ui-monospace, Consolas, monospace"
-        fontSize="10.5"
+        fontFamily={SVG_MONO_FONT}
+        fontSize="10.2"
         fontWeight="700"
         fill={closed ? '#065f46' : '#334155'}
         stroke="#f8fafc"
@@ -1683,16 +1694,17 @@ function TactileTransformer({
         x={center.x}
         y={center.y + (placement.labelOffset?.y ?? -54)}
         textAnchor="middle"
-        fontFamily="ui-monospace, Consolas, monospace"
-        fontSize="11"
+        fontFamily={SVG_MONO_FONT}
+        fontSize="10.5"
         fontWeight="700"
+        style={SVG_TABULAR_STYLE}
         fill="#1e293b"
         stroke="#f8fafc"
         strokeWidth="3"
         paintOrder="stroke"
         pointerEvents="none"
       >
-        {comp.id} · n={comp.turnsRatio.toFixed(2)} ({vp.toFixed(1)}V→{vs.toFixed(1)}V)
+        {comp.id} · n={comp.turnsRatio.toFixed(2)} ({vp < 0 ? `−${Math.abs(vp).toFixed(1)}` : vp.toFixed(1)} V → {vs < 0 ? `−${Math.abs(vs).toFixed(1)}` : vs.toFixed(1)} V)
       </text>
     </g>
   );
@@ -1781,7 +1793,7 @@ function TactileRelay({
       <text
         x={center.x + 24}
         y={center.y - 20}
-        fontFamily="ui-monospace, Consolas, monospace"
+        fontFamily={SVG_MONO_FONT}
         fontSize="7.5"
         fontWeight="700"
         fill="#a7f3d0"
@@ -1792,7 +1804,7 @@ function TactileRelay({
       <text
         x={center.x + 24}
         y={center.y + 26}
-        fontFamily="ui-monospace, Consolas, monospace"
+        fontFamily={SVG_MONO_FONT}
         fontSize="7.5"
         fontWeight="700"
         fill="#fde68a"
@@ -1804,8 +1816,8 @@ function TactileRelay({
         x={center.x + (placement.labelOffset?.x ?? 0)}
         y={center.y + (placement.labelOffset?.y ?? -42)}
         textAnchor="middle"
-        fontFamily="ui-monospace, Consolas, monospace"
-        fontSize="10.5"
+        fontFamily={SVG_MONO_FONT}
+        fontSize="10.2"
         fontWeight="700"
         fill={energized ? '#065f46' : '#1e293b'}
         stroke="#f8fafc"
@@ -1882,9 +1894,10 @@ function TactileDcMotor({
         x={center.x + (placement.labelOffset?.x ?? 0)}
         y={center.y + (placement.labelOffset?.y ?? -48)}
         textAnchor="middle"
-        fontFamily="ui-monospace, Consolas, monospace"
+        fontFamily={SVG_MONO_FONT}
         fontSize="10.5"
         fontWeight="700"
+        style={SVG_TABULAR_STYLE}
         fill="#1e293b"
         stroke="#f8fafc"
         strokeWidth="3"
@@ -1895,9 +1908,9 @@ function TactileDcMotor({
       </text>
       <g transform={`translate(${center.x}, ${center.y + r + 16})`} pointerEvents="none">
         <rect
-          x="-46"
+          x="-49"
           y="-9"
-          width="92"
+          width="98"
           height="18"
           rx="4"
           fill="rgba(11, 20, 22, 0.92)"
@@ -1908,9 +1921,10 @@ function TactileDcMotor({
           x="0"
           y="3"
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="8.8"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="8.6"
           fontWeight="700"
+          style={SVG_TABULAR_STYLE}
           fill={spinning ? '#38bdf8' : '#94a3b8'}
         >
           Eb: {backEmf.toFixed(2)} V
@@ -2311,30 +2325,35 @@ export function BreadboardStage({
               />
               <circle r="2.8" fill={isProbed ? '#fef08a' : '#e2e8f0'} />
 
-              {/* Compact node tag badge */}
-              <g transform="translate(0, -16)">
-                <rect
-                  x="-18"
-                  y="-7.5"
-                  width="36"
-                  height="14"
-                  rx="3.5"
-                  fill="rgba(15, 23, 42, 0.88)"
-                  stroke={ringColor}
-                  strokeWidth="0.9"
-                />
-                <text
-                  x="0"
-                  y="2.5"
-                  textAnchor="middle"
-                  fontFamily="ui-monospace, Consolas, monospace"
-                  fontSize="8.2"
-                  fontWeight="700"
-                  fill={isCh2 ? '#67e8f9' : isCh1 ? '#fde047' : '#e2e8f0'}
-                >
-                  {anchor.shortTag}
-                </text>
-              </g>
+              {/* Compact node tag badge (auto-sized to prevent clipping) */}
+              {(() => {
+                const tagW = Math.max(38, Math.round(anchor.shortTag.length * 6.2 + 12));
+                return (
+                  <g transform="translate(0, -16)">
+                    <rect
+                      x={-tagW / 2}
+                      y="-7.5"
+                      width={tagW}
+                      height="14"
+                      rx="3.5"
+                      fill="rgba(15, 23, 42, 0.9)"
+                      stroke={ringColor}
+                      strokeWidth="0.9"
+                    />
+                    <text
+                      x="0"
+                      y="2.5"
+                      textAnchor="middle"
+                      fontFamily={SVG_MONO_FONT}
+                      fontSize="8"
+                      fontWeight="700"
+                      fill={isCh2 ? '#67e8f9' : isCh1 ? '#fde047' : '#f1f5f9'}
+                    >
+                      {anchor.shortTag}
+                    </text>
+                  </g>
+                );
+              })()}
             </g>
           );
         })}

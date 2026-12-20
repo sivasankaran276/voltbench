@@ -49,14 +49,14 @@ export function FunctionGenerator({
     <section className="vb-bezel-panel rounded-lg overflow-hidden shrink-0">
       {/* Header strip */}
       <div className="px-2.5 py-1.5 flex items-center justify-between bg-[#1d242c] border-b border-black/50">
-        <span className="text-[11px] font-semibold tracking-wide text-slate-200">
+        <span className="panel-silkscreen text-[#CBD5E1]">
           Compact Function Generator
         </span>
         <span
-          className={`text-[9px] font-bold px-1.5 py-0.5 rounded vb-mono tracking-wider ${
+          className={`text-[9px] font-bold px-1.5 py-0.5 rounded font-mono-tabular tracking-[0.08em] ${
             settings.enabled
               ? 'bg-cyan-950/80 text-cyan-300 border border-cyan-500/40'
-              : 'bg-slate-800 text-slate-400 border border-slate-700'
+              : 'bg-slate-800 text-[#94A3B8] border border-slate-700'
           }`}
         >
           {settings.enabled ? 'OUT ON' : 'MUTED'}
@@ -70,13 +70,13 @@ export function FunctionGenerator({
           <div className="flex flex-col">
             <div className="flex items-baseline gap-1 leading-none">
               <span
-                className={`text-[20px] font-bold tracking-tight ${
-                  settings.enabled ? 'vb-lcd-green' : 'text-slate-600'
+                className={`text-[21px] font-bold ${
+                  settings.enabled ? 'lcd-digits vb-lcd-green' : 'font-mono-tabular text-[#475569]'
                 }`}
               >
                 {freqDisplay.value}
               </span>
-              <span className="text-[11px] font-semibold text-emerald-400/80">
+              <span className="text-[10px] font-medium text-emerald-400/70 font-mono-tabular">
                 {freqDisplay.unit}
               </span>
             </div>
@@ -91,20 +91,24 @@ export function FunctionGenerator({
                   strokeLinejoin="round"
                 />
               </svg>
-              <span className="text-[10px] text-slate-300/90">{activeWave.label}</span>
+              <span className="text-[10px] font-medium text-[#CBD5E1]">{activeWave.label}</span>
             </div>
           </div>
 
           <div className="text-right border-l border-emerald-500/15 pl-2.5">
-            <div className="text-[9px] uppercase tracking-wider text-slate-500">Amp</div>
-            <div
-              className={`text-[13px] font-bold leading-tight ${
-                settings.enabled ? 'vb-lcd-cyan' : 'text-slate-600'
-              }`}
-            >
-              {settings.amplitudeVpp.toFixed(1)}
+            <div className="text-[8.5px] font-semibold uppercase tracking-[0.12em] text-[#64748B]">
+              Amp
             </div>
-            <div className="text-[9px] text-sky-400/75">Vpp</div>
+            <div className="flex items-baseline justify-end gap-0.5 leading-tight mt-0.5">
+              <span
+                className={`text-[14px] font-bold ${
+                  settings.enabled ? 'lcd-digits vb-lcd-cyan' : 'font-mono-tabular text-[#475569]'
+                }`}
+              >
+                {settings.amplitudeVpp.toFixed(1)}
+              </span>
+              <span className="text-[9px] font-medium text-sky-400/70 font-mono-tabular">Vpp</span>
+            </div>
           </div>
         </div>
 
@@ -120,8 +124,8 @@ export function FunctionGenerator({
             defaultValue={50}
             size="md"
             accent="green"
-            minLabel="1Hz"
-            maxLabel="10k"
+            minLabel="1 Hz"
+            maxLabel="10 kHz"
             formatValue={(v) => {
               const f = formatFrequency(v);
               return `${f.value} ${f.unit}`;
@@ -138,14 +142,16 @@ export function FunctionGenerator({
             defaultValue={12}
             size="md"
             accent="cyan"
-            minLabel="0V"
-            maxLabel="20V"
+            minLabel="0 V"
+            maxLabel="20 V"
             formatValue={(v) => `${v.toFixed(1)} Vpp`}
             onChange={(amplitudeVpp) => onChange({ amplitudeVpp })}
           />
 
           <div className="flex flex-col items-center gap-1 pr-0.5">
-            <span className="text-[10px] font-medium text-slate-300/90">Output</span>
+            <span className="text-[9.5px] font-semibold uppercase tracking-[0.1em] text-[#94A3B8]">
+              Output
+            </span>
             <IlluminatedPowerButton
               active={settings.enabled}
               onToggle={() => onChange({ enabled: !settings.enabled })}
@@ -166,10 +172,10 @@ export function FunctionGenerator({
                 type="button"
                 onClick={() => onSelectWaveform(wf.id)}
                 aria-pressed={active}
-                className={`h-7 rounded flex items-center justify-center gap-1 text-[10px] font-semibold vb-mono transition-all cursor-pointer ${
+                className={`h-7 rounded flex items-center justify-center gap-1 text-[10px] font-semibold font-mono-tabular transition-all cursor-pointer ${
                   active
                     ? 'bg-cyan-950/75 border border-cyan-400/65 text-cyan-200 shadow-[0_0_8px_rgba(34,211,238,0.28),inset_0_1px_0_rgba(255,255,255,0.12)]'
-                    : 'bg-[#171d24] border border-slate-700/70 text-slate-400 hover:text-slate-200 hover:border-slate-500'
+                    : 'bg-[#171d24] border border-slate-700/70 text-[#94A3B8] hover:text-[#F1F5F9] hover:border-slate-500'
                 }`}
               >
                 <svg width="16" height="12" viewBox="0 0 22 18">

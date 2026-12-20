@@ -39,8 +39,8 @@ export function LabStageOverlayControls({
       <div className="shrink-0 px-3 py-1.5 bg-[#121922]/95 border-b border-slate-700/70 flex flex-wrap items-center justify-between gap-3 text-xs z-10">
         {/* Temperature Sensor Control */}
         <div className="flex items-center gap-2.5 min-w-[260px]">
-          <div className="flex items-center gap-1.5 text-amber-300 font-semibold text-[11px] uppercase tracking-wide whitespace-nowrap">
-            <Thermometer size={14} />
+          <div className="flex items-center gap-1.5 text-amber-300 panel-silkscreen !text-amber-300 whitespace-nowrap">
+            <Thermometer size={13} />
             <span>Sensor Temp</span>
           </div>
           <input
@@ -53,36 +53,62 @@ export function LabStageOverlayControls({
             onChange={(e) => onChangeLab08TempC(Number(e.target.value))}
             className="vb-slider w-32 sm:w-40"
           />
-          <div className="px-2 py-0.5 rounded bg-[#0b1416] border border-slate-700/80 vb-mono text-[11px] flex items-center gap-1.5 whitespace-nowrap">
-            <span className="font-bold text-amber-300">{lab08TempC.toFixed(0)}°C</span>
-            <span className="text-slate-600">·</span>
-            <span className="text-slate-300">R_SENS {(rSens / 1000).toFixed(2)} kΩ</span>
+          <div className="px-2 py-0.5 rounded bg-[#0b1416] border border-slate-700/80 font-mono-tabular flex items-baseline gap-1.5 whitespace-nowrap">
+            <span className="inline-flex items-baseline">
+              <strong className="text-[12px] font-bold text-amber-300">
+                {lab08TempC.toFixed(0)}
+              </strong>
+              <span className="text-[9.5px] text-[#94A3B8] ml-0.5">°C</span>
+            </span>
+            <span className="text-[#475569]">·</span>
+            <span className="inline-flex items-baseline">
+              <span className="text-[9.5px] text-[#94A3B8] mr-1">R_SENS</span>
+              <strong className="text-[11.5px] font-semibold text-[#F1F5F9]">
+                {(rSens / 1000).toFixed(2)}
+              </strong>
+              <span className="text-[9.5px] text-[#94A3B8] ml-0.5">kΩ</span>
+            </span>
           </div>
         </div>
 
         {/* Virtual 12-Bit MCU ADC Recessed LCD HUD */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-2.5 px-2.5 py-1 rounded-md vb-lcd border border-cyan-500/30">
-            <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+            <div className="flex items-center gap-1 panel-silkscreen !text-cyan-300">
               <Cpu size={12} />
               <span>12-bit MCU ADC</span>
             </div>
             <span className="h-3.5 w-px bg-slate-700" />
-            <div className="vb-mono text-[11px] flex items-center gap-2.5">
-              <span>
-                <span className="text-slate-400 mr-1">V_ADC:</span>
-                <strong className={adc.clampActive ? 'text-amber-300' : 'text-[#39FF9C]'}>
-                  {adc.vAdc.toFixed(2)} V
+            <div className="font-mono-tabular flex items-baseline gap-3">
+              <span className="inline-flex items-baseline">
+                <span className="text-[9.5px] uppercase tracking-[0.06em] text-[#94A3B8] mr-1">
+                  V_ADC
+                </span>
+                <strong
+                  className={`text-[12px] font-bold lcd-digits ${
+                    adc.clampActive ? 'vb-lcd-amber' : 'vb-lcd-green'
+                  }`}
+                >
+                  {adc.vAdc.toFixed(2)}
                 </strong>
+                <span className="text-[9.5px] text-[#94A3B8] ml-0.5">V</span>
               </span>
-              <span>
-                <span className="text-slate-400 mr-1">DEC:</span>
-                <strong className="text-cyan-300">{adc.count}</strong>
-                <span className="text-slate-500 text-[10px]">/4095</span>
+              <span className="inline-flex items-baseline">
+                <span className="text-[9.5px] uppercase tracking-[0.06em] text-[#94A3B8] mr-1">
+                  DEC
+                </span>
+                <strong className="text-[12px] font-bold lcd-digits vb-lcd-cyan">
+                  {adc.count}
+                </strong>
+                <span className="text-[#64748B] text-[9.5px] ml-0.5">/4095</span>
               </span>
-              <span className="hidden md:inline">
-                <span className="text-slate-400 mr-1">BIN:</span>
-                <strong className="text-emerald-300 tracking-wider">{adc.binary}</strong>
+              <span className="hidden md:inline-flex items-baseline">
+                <span className="text-[9.5px] uppercase tracking-[0.06em] text-[#94A3B8] mr-1">
+                  BIN
+                </span>
+                <strong className="text-[11px] font-semibold text-emerald-300 tracking-[0.08em]">
+                  {adc.binary}
+                </strong>
               </span>
             </div>
           </div>
@@ -90,10 +116,10 @@ export function LabStageOverlayControls({
           {adc.clampActive && (
             <div
               role="alert"
-              className="px-2 py-1 rounded-md bg-amber-950/90 border border-amber-400/70 text-[10px] font-bold vb-mono text-amber-200 flex items-center gap-1 shadow-[0_0_12px_rgba(245,158,11,0.35)] animate-pulse"
+              className="px-2 py-1 rounded-md bg-amber-950/90 border border-amber-400/70 text-[10px] font-bold font-mono-tabular text-amber-200 flex items-center gap-1 shadow-[0_0_12px_rgba(245,158,11,0.35)] animate-pulse"
             >
               <AlertTriangle size={12} className="text-amber-400" />
-              <span>3.3V CLAMP ACTIVE</span>
+              <span>3.3 V CLAMP ACTIVE</span>
             </div>
           )}
         </div>
@@ -117,7 +143,7 @@ export function LabStageOverlayControls({
           <button
             type="button"
             onClick={() => onUpdateComponentOverride('SW1', { closed: !swClosed })}
-            className={`px-2.5 py-1 rounded text-[11px] font-bold vb-mono border flex items-center gap-1.5 cursor-pointer transition-all ${
+            className={`px-2.5 py-1 rounded text-[11px] font-bold font-mono-tabular border flex items-center gap-1.5 cursor-pointer transition-all ${
               swClosed
                 ? 'bg-emerald-950/85 text-emerald-300 border-emerald-500/60 shadow-[0_0_10px_rgba(16,185,129,0.22)]'
                 : 'bg-slate-800/90 text-amber-300 border-amber-500/50 hover:bg-slate-700/80'
@@ -126,27 +152,40 @@ export function LabStageOverlayControls({
             <Power size={12} />
             <span>SW1 Coil Switch: {swClosed ? 'CLOSED (ENERGIZE)' : 'OPEN (RELEASE)'}</span>
           </button>
-          <span className="text-[10.5px] text-slate-400 hidden sm:inline">
-            Toggle SW1 or sweep Bench PSU across 1.5V–3.0V to trigger SPDT relay hysteresis.
+          <span className="text-[11px] text-[#94A3B8] hidden sm:inline">
+            Toggle SW1 or sweep Bench PSU across 1.5 V–3.0 V to trigger SPDT relay hysteresis.
           </span>
         </div>
 
-        <div className="flex items-center gap-2.5 px-2.5 py-1 rounded-md vb-lcd border border-slate-700/70 vb-mono text-[11px]">
-          <span className="flex items-center gap-1">
-            <span className="text-slate-400">K1:</span>
-            <strong className={energized ? 'text-[#39FF9C]' : 'text-amber-300'}>
-              {energized ? 'ENERGIZED' : 'IDLE'} ({contact})
+        <div className="flex items-center gap-3 px-2.5 py-1 rounded-md vb-lcd border border-slate-700/70 font-mono-tabular">
+          <span className="inline-flex items-baseline gap-1">
+            <span className="text-[9.5px] uppercase tracking-[0.06em] text-[#94A3B8]">K1</span>
+            <strong
+              className={`text-[11.5px] font-bold ${
+                energized ? 'lcd-digits vb-lcd-green' : 'text-amber-300'
+              }`}
+            >
+              {energized ? 'ENERGIZED' : 'IDLE'}
             </strong>
+            <span className="text-[9.5px] text-[#94A3B8]">({contact})</span>
           </span>
           <span className="h-3.5 w-px bg-slate-700" />
-          <span className="flex items-center gap-1">
+          <span className="inline-flex items-center gap-1">
             <Gauge size={12} className="text-cyan-400" />
-            <strong className="text-cyan-300">{rpm} RPM</strong>
+            <span className="inline-flex items-baseline">
+              <strong className="text-[12px] font-bold lcd-digits vb-lcd-cyan">{rpm}</strong>
+              <span className="text-[9.5px] text-[#94A3B8] ml-1">RPM</span>
+            </span>
           </span>
           <span className="h-3.5 w-px bg-slate-700" />
-          <span>
-            <span className="text-slate-400 mr-1">Back-EMF:</span>
-            <strong className="text-amber-300">{backEmf.toFixed(2)} V</strong>
+          <span className="inline-flex items-baseline">
+            <span className="text-[9.5px] uppercase tracking-[0.06em] text-[#94A3B8] mr-1">
+              Back-EMF
+            </span>
+            <strong className="text-[12px] font-bold lcd-digits vb-lcd-amber">
+              {backEmf.toFixed(2)}
+            </strong>
+            <span className="text-[9.5px] text-[#94A3B8] ml-0.5">V</span>
           </span>
         </div>
       </div>

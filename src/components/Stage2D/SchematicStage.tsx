@@ -34,6 +34,13 @@ export interface SchematicStageProps {
   onClearSelection: () => void;
 }
 
+const SVG_MONO_FONT = "'JetBrains Mono', ui-monospace, Consolas, monospace";
+const SVG_TABULAR_STYLE = { fontVariantNumeric: 'tabular-nums' } as const;
+
+function formatSvgVoltage(v: number): string {
+  return formatVoltage(v).replace(/^-/, '−');
+}
+
 function SchematicSymbol({
   placement,
   comp,
@@ -102,8 +109,8 @@ function SchematicSymbol({
           x={labelX}
           y={labelY}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="11.5"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="11"
           fontWeight="700"
           fill={isOverheated ? '#fca5a5' : '#f1f5f9'}
           pointerEvents="none"
@@ -114,8 +121,9 @@ function SchematicSymbol({
           x={labelX}
           y={labelY + 13}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="10.5"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="10"
+          style={SVG_TABULAR_STYLE}
           fill={isOverheated ? '#f87171' : '#94a3b8'}
           pointerEvents="none"
         >
@@ -124,9 +132,9 @@ function SchematicSymbol({
         {isOverheated && (
           <g transform={`translate(${labelX}, ${labelY + 30})`} pointerEvents="none">
             <rect
-              x="-50"
+              x="-58"
               y="-9"
-              width="100"
+              width="116"
               height="18"
               rx="4"
               fill="rgba(69, 10, 10, 0.94)"
@@ -137,12 +145,13 @@ function SchematicSymbol({
               x="0"
               y="3"
               textAnchor="middle"
-              fontFamily="ui-monospace, Consolas, monospace"
-              fontSize="8.8"
+              fontFamily={SVG_MONO_FONT}
+              fontSize="8.6"
               fontWeight="700"
+              style={SVG_TABULAR_STYLE}
               fill="#fecaca"
             >
-              {formatPower(readout?.power ?? 0)} / {rated.toFixed(2)}W
+              {formatPower(readout?.power ?? 0)} / {rated.toFixed(2)} W
             </text>
           </g>
         )}
@@ -192,9 +201,9 @@ function SchematicSymbol({
           <text
             x="-14"
             y="-12"
-            fontFamily="ui-monospace, Consolas, monospace"
+            fontFamily={SVG_MONO_FONT}
             fontSize="12"
-            fontWeight="800"
+            fontWeight="700"
             fill="#67e8f9"
           >
             +
@@ -204,8 +213,8 @@ function SchematicSymbol({
           x={labelX}
           y={labelY}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="11.5"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="11"
           fontWeight="700"
           fill="#f1f5f9"
           pointerEvents="none"
@@ -216,8 +225,9 @@ function SchematicSymbol({
           x={labelX}
           y={labelY + 13}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="10.5"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="10"
+          style={SVG_TABULAR_STYLE}
           fill={enabled ? '#67e8f9' : '#f59e0b'}
           pointerEvents="none"
         >
@@ -257,7 +267,7 @@ function SchematicSymbol({
           x={labelX}
           y={labelY}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
+          fontFamily={SVG_MONO_FONT}
           fontSize="10.5"
           fontWeight="700"
           fill={isConducting ? '#fde047' : '#cbd5e1'}
@@ -317,8 +327,8 @@ function SchematicSymbol({
           x={labelX}
           y={labelY}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="11.5"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="11"
           fontWeight="700"
           fill={isBurned ? '#fca5a5' : '#f1f5f9'}
           pointerEvents="none"
@@ -329,12 +339,13 @@ function SchematicSymbol({
           x={labelX}
           y={labelY + 13}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="10"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="9.8"
+          style={SVG_TABULAR_STYLE}
           fill={isBurned ? '#f87171' : '#fca5a5'}
           pointerEvents="none"
         >
-          {isBurned ? `BURNED >${(maxI * 1000).toFixed(0)}mA` : `${(current * 1000).toFixed(1)} mA`}
+          {isBurned ? `BURNED >${(maxI * 1000).toFixed(0)} mA` : `${(current * 1000).toFixed(1)} mA`}
         </text>
       </g>
     );
@@ -363,20 +374,20 @@ function SchematicSymbol({
         <text
           x={leftX + 12}
           y={p1.y + 4}
-          fontFamily="ui-monospace, Consolas, monospace"
+          fontFamily={SVG_MONO_FONT}
           fontSize="14"
-          fontWeight="800"
-          fill="#f8fafc"
+          fontWeight="700"
+          fill="#f1f5f9"
         >
           −
         </text>
         <text
           x={leftX + 12}
           y={p2.y + 5}
-          fontFamily="ui-monospace, Consolas, monospace"
+          fontFamily={SVG_MONO_FONT}
           fontSize="14"
-          fontWeight="800"
-          fill="#f8fafc"
+          fontWeight="700"
+          fill="#f1f5f9"
         >
           +
         </text>
@@ -384,8 +395,8 @@ function SchematicSymbol({
           x={center.x - 10}
           y={center.y + 3}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="11.5"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="11"
           fontWeight="700"
           fill="#cbd5e1"
         >
@@ -395,11 +406,12 @@ function SchematicSymbol({
           x={labelX}
           y={labelY}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="10.5"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="10"
+          style={SVG_TABULAR_STYLE}
           fill={isClipping ? '#fcd34d' : '#94a3b8'}
         >
-          {comp.id} · ±{(comp.vSatPos ?? 12).toFixed(1)}V
+          {comp.id} · ±{(comp.vSatPos ?? 12).toFixed(1)} V
           {isClipping ? ' · CLIPPING' : ''}
         </text>
       </g>
@@ -438,8 +450,8 @@ function SchematicSymbol({
           x={labelX}
           y={labelY - 4}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="11"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="10.8"
           fontWeight="700"
           fill="#fde047"
         >
@@ -449,11 +461,12 @@ function SchematicSymbol({
           x={labelX}
           y={labelY + 10}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="9.8"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="9.5"
+          style={SVG_TABULAR_STYLE}
           fill="#94a3b8"
         >
-          {(comp.amplitude * 2).toFixed(1)}Vpp · {comp.frequency}Hz
+          {(comp.amplitude * 2).toFixed(1)} Vpp · {comp.frequency} Hz
         </text>
       </g>
     );
@@ -483,9 +496,9 @@ function SchematicSymbol({
           x={center.x}
           y={center.y - 4}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
+          fontFamily={SVG_MONO_FONT}
           fontSize="13"
-          fontWeight="800"
+          fontWeight="700"
           fill="#39ff9c"
         >
           +
@@ -494,9 +507,9 @@ function SchematicSymbol({
           x={center.x}
           y={center.y + 13}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
+          fontFamily={SVG_MONO_FONT}
           fontSize="13"
-          fontWeight="800"
+          fontWeight="700"
           fill="#94a3b8"
         >
           −
@@ -505,8 +518,8 @@ function SchematicSymbol({
           x={labelX}
           y={labelY - 4}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="11"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="10.8"
           fontWeight="700"
           fill="#39ff9c"
         >
@@ -516,11 +529,12 @@ function SchematicSymbol({
           x={labelX}
           y={labelY + 10}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="10"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="9.8"
+          style={SVG_TABULAR_STYLE}
           fill="#cbd5e1"
         >
-          {comp.enabled === false ? 'OFF' : `${comp.voltage.toFixed(2)}V`}
+          {comp.enabled === false ? 'OFF' : `${comp.voltage.toFixed(2)} V`}
         </text>
       </g>
     );
@@ -555,8 +569,8 @@ function SchematicSymbol({
           x={labelX}
           y={labelY}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="11"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="10.5"
           fontWeight="700"
           fill={closed ? '#39ff9c' : '#fcd34d'}
           pointerEvents="none"
@@ -622,9 +636,10 @@ function SchematicSymbol({
           x={labelX}
           y={labelY}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="11.5"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="11"
           fontWeight="700"
+          style={SVG_TABULAR_STYLE}
           fill="#f1f5f9"
           pointerEvents="none"
         >
@@ -634,12 +649,14 @@ function SchematicSymbol({
           x={labelX}
           y={labelY + 14}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="10"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="9.8"
+          style={SVG_TABULAR_STYLE}
           fill="#67e8f9"
           pointerEvents="none"
         >
-          Vp {vp.toFixed(1)}V → Vs {vs.toFixed(1)}V
+          Vp {vp < 0 ? `−${Math.abs(vp).toFixed(1)}` : vp.toFixed(1)} V → Vs{' '}
+          {vs < 0 ? `−${Math.abs(vs).toFixed(1)}` : vs.toFixed(1)} V
         </text>
       </g>
     );
@@ -709,18 +726,18 @@ function SchematicSymbol({
         {/* NO terminal */}
         <circle cx={cx + 70} cy={cy - 50} r="3.5" fill={energized ? '#39ff9c' : '#475569'} />
         <line x1={cx + 70} y1={cy - 50} x2={cx + 85} y2={cy - 50} stroke={energized ? '#39ff9c' : '#64748b'} strokeWidth="2.2" />
-        <text x={cx + 52} y={cy - 54} fontFamily="ui-monospace, Consolas, monospace" fontSize="9" fontWeight="700" fill="#6ee7b7">NO</text>
+        <text x={cx + 52} y={cy - 54} fontFamily={SVG_MONO_FONT} fontSize="8.8" fontWeight="700" fill="#6ee7b7">NO</text>
         {/* NC terminal */}
         <circle cx={cx + 70} cy={cy + 20} r="3.5" fill={!energized ? '#f59e0b' : '#475569'} />
         <line x1={cx + 70} y1={cy + 20} x2={cx + 85} y2={cy + 20} stroke={!energized ? '#f59e0b' : '#64748b'} strokeWidth="2.2" />
-        <text x={cx + 52} y={cy + 34} fontFamily="ui-monospace, Consolas, monospace" fontSize="9" fontWeight="700" fill="#fde68a">NC</text>
+        <text x={cx + 52} y={cy + 34} fontFamily={SVG_MONO_FONT} fontSize="8.8" fontWeight="700" fill="#fde68a">NC</text>
 
         <text
           x={labelX}
           y={labelY}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="11"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="10.5"
           fontWeight="700"
           fill={energized ? '#39ff9c' : '#cbd5e1'}
           pointerEvents="none"
@@ -753,9 +770,9 @@ function SchematicSymbol({
           x={center.x}
           y={center.y + 5}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
+          fontFamily={SVG_MONO_FONT}
           fontSize="17"
-          fontWeight="800"
+          fontWeight="700"
           fill={spinning ? '#38bdf8' : '#cbd5e1'}
         >
           M
@@ -764,7 +781,7 @@ function SchematicSymbol({
           x={labelX}
           y={labelY - 6}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
+          fontFamily={SVG_MONO_FONT}
           fontSize="11"
           fontWeight="700"
           fill="#f1f5f9"
@@ -776,8 +793,9 @@ function SchematicSymbol({
           x={labelX}
           y={labelY + 8}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="10"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="9.8"
+          style={SVG_TABULAR_STYLE}
           fill={spinning ? '#38bdf8' : '#94a3b8'}
           pointerEvents="none"
         >
@@ -787,12 +805,13 @@ function SchematicSymbol({
           x={labelX}
           y={labelY + 21}
           textAnchor="middle"
-          fontFamily="ui-monospace, Consolas, monospace"
-          fontSize="9.5"
+          fontFamily={SVG_MONO_FONT}
+          fontSize="9.4"
+          style={SVG_TABULAR_STYLE}
           fill="#fcd34d"
           pointerEvents="none"
         >
-          Eb {eb.toFixed(2)}V
+          Eb {eb.toFixed(2)} V
         </text>
       </g>
     );
@@ -1030,40 +1049,48 @@ export function SchematicStage({
               />
               <circle r="2.2" fill={vColor} />
 
-              {/* Real-Time Node Voltage Pill */}
-              <g transform="translate(0, -24)">
-                <rect
-                  x="-42"
-                  y="-11"
-                  width="84"
-                  height="21"
-                  rx="5"
-                  fill="rgba(11, 17, 24, 0.94)"
-                  stroke={borderColor}
-                  strokeWidth={isProbed ? 1.5 : 1}
-                />
-                <text
-                  x="-36"
-                  y="3"
-                  fontFamily="ui-monospace, Consolas, monospace"
-                  fontSize="8.5"
-                  fontWeight="700"
-                  fill={isCh2 ? '#22d3ee' : isCh1 ? '#facc15' : '#94a3b8'}
-                >
-                  {anchor.shortTag}
-                </text>
-                <text
-                  x="36"
-                  y="3"
-                  textAnchor="end"
-                  fontFamily="ui-monospace, Consolas, monospace"
-                  fontSize="9.2"
-                  fontWeight="700"
-                  fill={vColor}
-                >
-                  {formatVoltage(voltage)}
-                </text>
-              </g>
+              {/* Real-Time Node Voltage Pill (auto-sized to avoid label/value overlap) */}
+              {(() => {
+                const formattedV = formatSvgVoltage(voltage);
+                const pillW = Math.max(92, Math.round((anchor.shortTag.length + formattedV.length) * 5.8 + 18));
+                const halfW = pillW / 2;
+                return (
+                  <g transform="translate(0, -24)">
+                    <rect
+                      x={-halfW}
+                      y="-11"
+                      width={pillW}
+                      height="21"
+                      rx="5"
+                      fill="rgba(11, 17, 24, 0.94)"
+                      stroke={borderColor}
+                      strokeWidth={isProbed ? 1.5 : 1}
+                    />
+                    <text
+                      x={-halfW + 7}
+                      y="3"
+                      fontFamily={SVG_MONO_FONT}
+                      fontSize="8.2"
+                      fontWeight="700"
+                      fill={isCh2 ? '#22d3ee' : isCh1 ? '#facc15' : '#94a3b8'}
+                    >
+                      {anchor.shortTag}
+                    </text>
+                    <text
+                      x={halfW - 7}
+                      y="3"
+                      textAnchor="end"
+                      fontFamily={SVG_MONO_FONT}
+                      fontSize="9"
+                      fontWeight="700"
+                      style={SVG_TABULAR_STYLE}
+                      fill={vColor}
+                    >
+                      {formattedV}
+                    </text>
+                  </g>
+                );
+              })()}
             </g>
           );
         })}

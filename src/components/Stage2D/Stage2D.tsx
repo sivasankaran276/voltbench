@@ -153,7 +153,7 @@ export function Stage2D({
     >
       {/* Subtle Top-Left Live Status Overlay Pill */}
       <div className="absolute top-2.5 left-3 z-20 flex items-center gap-2 pointer-events-none">
-        <div className="px-2.5 py-1 rounded-md bg-[#121820]/85 backdrop-blur-sm border border-slate-700/70 text-[10px] vb-mono text-slate-300 flex items-center gap-2 shadow-md">
+        <div className="px-2.5 py-1 rounded-md bg-[#121820]/85 backdrop-blur-sm border border-slate-700/70 text-[10px] font-mono-tabular text-[#CBD5E1] flex items-center gap-2 shadow-md">
           <span
             className={`w-1.5 h-1.5 rounded-full ${
               result.converged
@@ -161,19 +161,19 @@ export function Stage2D({
                 : 'bg-red-400 shadow-[0_0_6px_#f87171]'
             }`}
           />
-          <span className="font-semibold text-slate-200 uppercase tracking-wider">
+          <span className="font-semibold text-[#F1F5F9] uppercase tracking-[0.1em]">
             {mode === 'hybrid'
               ? 'HYBRID X-RAY'
               : mode === 'schematic'
                 ? 'SCHEMATIC'
                 : 'BREADBOARD'}
           </span>
-          <span className="text-slate-600">|</span>
-          <span className="text-slate-400">{preset.code}</span>
+          <span className="text-[#475569]">|</span>
+          <span className="text-[#94A3B8]">{preset.code}</span>
         </div>
 
         {faultInjection && !faultQuiz?.active && (
-          <div className="px-2 py-1 rounded-md bg-red-950/90 border border-red-500/60 text-[10px] font-bold vb-mono text-red-200 flex items-center gap-1 shadow-md animate-pulse">
+          <div className="px-2 py-1 rounded-md bg-red-950/90 border border-red-500/60 text-[10px] font-bold font-mono-tabular text-red-200 flex items-center gap-1 shadow-md animate-pulse">
             <AlertTriangle size={11} className="text-red-400" />
             <span>FAULT INJECTED</span>
           </div>
@@ -183,7 +183,8 @@ export function Stage2D({
           <div className="px-2.5 py-1 rounded-md bg-cyan-950/80 border border-cyan-400/40 text-[10px] text-cyan-200 flex items-center gap-1.5 shadow-md">
             <Sparkles size={11} className="text-cyan-300" />
             <span>
-              {selectedDrawerItem.name} ({selectedDrawerItem.spec})
+              <strong className="font-semibold text-[#F1F5F9]">{selectedDrawerItem.name}</strong>{' '}
+              <span className="font-mono-tabular text-cyan-200/85">({selectedDrawerItem.spec})</span>
             </span>
           </div>
         )}
@@ -197,17 +198,17 @@ export function Stage2D({
             role="group"
             aria-label="Current flow direction mode"
           >
-            <span className="px-1.5 text-[9.5px] vb-mono text-slate-400 flex items-center gap-1">
+            <span className="px-1.5 text-[9.5px] font-mono-tabular text-[#94A3B8] flex items-center gap-1">
               <Zap size={10} className={flowMode === 'conventional' ? 'text-yellow-400' : 'text-cyan-400'} />
               Flow:
             </span>
             <button
               type="button"
               onClick={() => setFlowMode('conventional')}
-              className={`px-2 py-0.5 rounded text-[10px] font-semibold vb-mono transition-all cursor-pointer ${
+              className={`px-2 py-0.5 rounded text-[10px] font-semibold font-mono-tabular transition-all cursor-pointer ${
                 flowMode === 'conventional'
                   ? 'bg-yellow-500/20 text-yellow-200 border border-yellow-400/50'
-                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  : 'text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent'
               }`}
             >
               Conventional (+)
@@ -215,10 +216,10 @@ export function Stage2D({
             <button
               type="button"
               onClick={() => setFlowMode('electron')}
-              className={`px-2 py-0.5 rounded text-[10px] font-semibold vb-mono transition-all cursor-pointer ${
+              className={`px-2 py-0.5 rounded text-[10px] font-semibold font-mono-tabular transition-all cursor-pointer ${
                 flowMode === 'electron'
                   ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/50'
-                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  : 'text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent'
               }`}
             >
               Electron (e⁻)
@@ -305,18 +306,18 @@ export function Stage2D({
       </div>
 
       {/* Bottom-Left Subtle Interactive Hint & Schematic Voltage Legend */}
-      <div className="absolute bottom-2 left-3 z-10 flex items-center gap-3 pointer-events-none text-[10px] text-slate-400/90">
-        <span className="px-2 py-0.5 rounded bg-[#0f151d]/80 border border-slate-800/80">
-          Click any <strong className="text-slate-200">node</strong> to probe · Click any{' '}
-          <strong className="text-slate-200">component</strong> to tune live
+      <div className="absolute bottom-2 left-3 z-10 flex items-center gap-3 pointer-events-none text-[10px] text-[#94A3B8]">
+        <span className="px-2 py-0.5 rounded bg-[#0f151d]/85 border border-slate-800/80">
+          Click any <strong className="font-semibold text-[#F1F5F9]">node</strong> to probe · Click any{' '}
+          <strong className="font-semibold text-[#F1F5F9]">component</strong> to tune live
         </span>
         {mode === 'schematic' && (
-          <span className="hidden md:flex items-center gap-2 px-2 py-0.5 rounded bg-[#0f151d]/80 border border-slate-800/80 vb-mono">
+          <span className="hidden md:flex items-center gap-2 px-2 py-0.5 rounded bg-[#0f151d]/85 border border-slate-800/80 font-mono-tabular">
             <span className="flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-amber-500" /> +V
             </span>
             <span className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-slate-400" /> 0V
+              <span className="w-2 h-2 rounded-full bg-slate-400" /> 0 V
             </span>
             <span className="flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-sky-400" /> −V

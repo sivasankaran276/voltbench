@@ -16,6 +16,13 @@ export interface ProbeOverlayProps {
   onClose: () => void;
 }
 
+function splitMetric(formatted: string): { value: string; unit: string } {
+  const clean = formatted.replace(/^-/, '−');
+  const idx = clean.indexOf(' ');
+  if (idx === -1) return { value: clean, unit: '' };
+  return { value: clean.slice(0, idx), unit: clean.slice(idx + 1) };
+}
+
 export function ProbeOverlay({
   telemetry,
   anchorNorm,
@@ -32,6 +39,14 @@ export function ProbeOverlay({
     ch1Probe.posNode === telemetry.nodeId && Boolean(ch1Probe.negNode);
   const isCh2 = ch2Probe.posNode === telemetry.nodeId;
 
+  const vPart = splitMetric(formatVoltage(telemetry.voltage));
+  const iPart = splitMetric(formatCurrent(telemetry.current));
+  const pPart = splitMetric(formatPower(telemetry.power));
+  const ripplePart =
+    telemetry.ripple !== null
+      ? { value: telemetry.ripple.toFixed(2), unit: 'Vpp' }
+      : { value: '—', unit: '' };
+
   // Place card slightly right/below the probed tie-point, flipping left if near the right edge
   const preferLeft = anchorNorm.x > 0.72;
   const rawLeftPct = preferLeft
@@ -46,16 +61,16 @@ export function ProbeOverlay({
         left: `clamp(12px, ${rawLeftPct.toFixed(1)}%, calc(100% - 224px))`,
         top: `clamp(48px, ${rawTopPct.toFixed(1)}%, calc(100% - 196px))`,
       }}
-      className="absolute z-20 w-[212px] rounded-lg bg-[#141b24]/92 backdrop-blur-md border border-slate-400/25 shadow-[0_14px_34px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.14)] text-slate-200 select-none transition-[left,top] duration-150 ease-out"
+      className="absolute z-20 w-[212px] rounded-lg bg-[#141b24]/94 backdrop-blur-md border border-slate-400/25 shadow-[0_14px_34px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.14)] text-[#CBD5E1] select-none transition-[left,top] duration-150 ease-out"
     >
       {/* Header */}
-      <div className="px-3 py-2 border-b border-slate-700/70 flex items-start justify-between gap-2">
+      <div className="px-2.5 py-1.5 border-b border-slate-700/70 flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[9px] font-bold tracking-[0.14em] uppercase text-slate-400">
+          <div className="flex items-center gap-1.5 panel-silkscreen">
             <Crosshair size={10} className="text-yellow-400 shrink-0" />
-            <span>PROBE NODE</span>
+            <span>Probe Node</span>
           </div>
-          <div className="text-[13.5px] font-bold text-slate-50 vb-mono truncate mt-0.5">
+          <div className="text-[13px] font-bold text-[#F1F5F9] font-mono-tabular truncate mt-0.5">
             {telemetry.label}
           </div>
         </div>
@@ -63,43 +78,58 @@ export function ProbeOverlay({
           type="button"
           onClick={onClose}
           title="Dismiss probe card"
-          className="p-0.5 rounded text-slate-400 hover:text-slate-100 hover:bg-slate-700/60 transition-colors cursor-pointer"
+          className="p-0.5 rounded text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-slate-700/60 transition-colors cursor-pointer"
         >
           <X size={13} />
         </button>
       </div>
 
-      {/* Live Telemetry Metrics */}
-      <dl className="px-3 py-2 space-y-1 text-[11.5px] vb-mono">
-        <div className="flex items-center justify-between gap-2">
-          <dt className="text-slate-400">• V</dt>
-          <dd className="font-semibold text-cyan-300">{formatVoltage(telemetry.voltage)}</dd>
-        </div>
-        <div className="flex items-center justify-between gap-2">
-          <dt className="text-slate-400">• I</dt>
-          <dd className="font-semibold text-emerald-300">{formatCurrent(telemetry.current)}</dd>
-        </div>
-        <div className="flex items-center justify-between gap-2">
-          <dt className="text-slate-400">• P</dt>
-          <dd className="font-semibold text-amber-300">{formatPower(telemetry.power)}</dd>
-        </div>
-        <div className="flex items-center justify-between gap-2">
-          <dt className="text-slate-400">• Ripple</dt>
-          <dd className="font-semibold text-slate-100">
-            {telemetry.ripple !== null ? `${telemetry.ripple.toFixed(2)} V` : '—'}
-          </dd>
-        </div>
+      {/* Live Telemetry Metrics (Crisp 2-Column Monospace Grid) */}
+      <dl className="px-2.5 py-2 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1 font-mono-tabular">
+        <dt className="text-[10px] uppercase tracking-[0.08em] text-[#94A3B8]">Voltage</dt>
+        <dd className="text-right">
+          <strong className="text-[12.5px] font-bold text-cyan-300">{vPart.value}</strong>
+          {vPart.unit && (
+            <span className="text-[9.5px] font-medium text-[#94A3B8] ml-0.5">{vPart.unit}</span>
+          )}
+        </dd>
+
+        <dt className="text-[10px] uppercase tracking-[0.08em] text-[#94A3B8]">Current</dt>
+        <dd className="text-right">
+          <strong className="text-[12.5px] font-bold text-emerald-300">{iPart.value}</strong>
+          {iPart.unit && (
+            <span className="text-[9.5px] font-medium text-[#94A3B8] ml-0.5">{iPart.unit}</span>
+          )}
+        </dd>
+
+        <dt className="text-[10px] uppercase tracking-[0.08em] text-[#94A3B8]">Power</dt>
+        <dd className="text-right">
+          <strong className="text-[12.5px] font-bold text-amber-300">{pPart.value}</strong>
+          {pPart.unit && (
+            <span className="text-[9.5px] font-medium text-[#94A3B8] ml-0.5">{pPart.unit}</span>
+          )}
+        </dd>
+
+        <dt className="text-[10px] uppercase tracking-[0.08em] text-[#94A3B8]">Ripple</dt>
+        <dd className="text-right">
+          <strong className="text-[12px] font-semibold text-[#F1F5F9]">{ripplePart.value}</strong>
+          {ripplePart.unit && (
+            <span className="text-[9.5px] font-medium text-[#94A3B8] ml-0.5">
+              {ripplePart.unit}
+            </span>
+          )}
+        </dd>
       </dl>
 
       {/* DSO Channel Assignment Pills */}
-      <div className="px-2.5 pb-2.5 pt-1.5 border-t border-slate-800/90 flex items-center gap-1.5">
+      <div className="px-2.5 pb-2 pt-1.5 border-t border-slate-800/90 flex items-center gap-1.5">
         <button
           type="button"
           onClick={onAssignCh1}
-          className={`flex-1 py-1 px-1.5 rounded text-[10px] font-bold vb-mono border transition-all cursor-pointer ${
+          className={`flex-1 py-1 px-1.5 rounded text-[10px] font-bold font-mono-tabular border transition-all cursor-pointer ${
             isCh1 || isCh1Diff
               ? 'bg-yellow-500/25 text-yellow-200 border-yellow-400/75 shadow-[0_0_10px_rgba(250,204,21,0.22)]'
-              : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:border-yellow-400/50 hover:text-yellow-200'
+              : 'bg-slate-800/80 text-[#CBD5E1] border-slate-700 hover:border-yellow-400/50 hover:text-yellow-200'
           }`}
         >
           {isCh1 || isCh1Diff ? 'CH1 ✓' : 'Set CH1'}
@@ -107,10 +137,10 @@ export function ProbeOverlay({
         <button
           type="button"
           onClick={onAssignCh2}
-          className={`flex-1 py-1 px-1.5 rounded text-[10px] font-bold vb-mono border transition-all cursor-pointer ${
+          className={`flex-1 py-1 px-1.5 rounded text-[10px] font-bold font-mono-tabular border transition-all cursor-pointer ${
             isCh2
               ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/75 shadow-[0_0_10px_rgba(34,211,238,0.22)]'
-              : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:border-cyan-400/50 hover:text-cyan-200'
+              : 'bg-slate-800/80 text-[#CBD5E1] border-slate-700 hover:border-cyan-400/50 hover:text-cyan-200'
           }`}
         >
           {isCh2 ? 'CH2 ✓' : 'Set CH2'}
@@ -119,7 +149,7 @@ export function ProbeOverlay({
           type="button"
           onClick={onResetProbes}
           title="Restore lab default CH1/CH2 probes"
-          className="p-1 rounded bg-slate-800/80 text-slate-400 border border-slate-700 hover:text-slate-100 hover:border-slate-500 transition-colors cursor-pointer"
+          className="p-1 rounded bg-slate-800/80 text-[#94A3B8] border border-slate-700 hover:text-[#F1F5F9] hover:border-slate-500 transition-colors cursor-pointer"
         >
           <RotateCcw size={11} />
         </button>

@@ -35,10 +35,15 @@ function formatTimePerDiv(s: number): string {
   return `${(s * 1e6).toFixed(0)} µs`;
 }
 
-function formatFreq(hz: number): string {
-  if (!Number.isFinite(hz) || hz < 0.5) return 'DC';
-  if (hz >= 1000) return `${(hz / 1000).toFixed(2)} kHz`;
-  return `${hz.toFixed(1)} Hz`;
+function formatFreqParts(hz: number): { value: string; unit: string } {
+  if (!Number.isFinite(hz) || hz < 0.5) return { value: 'DC', unit: '' };
+  if (hz >= 1000) return { value: (hz / 1000).toFixed(2), unit: 'kHz' };
+  return { value: hz.toFixed(1), unit: 'Hz' };
+}
+
+function formatSignedValue(v: number, decimals = 2): string {
+  if (!Number.isFinite(v)) return (0).toFixed(decimals);
+  return v < 0 ? `−${Math.abs(v).toFixed(decimals)}` : v.toFixed(decimals);
 }
 
 export function Oscilloscope({
@@ -278,14 +283,18 @@ export function Oscilloscope({
         }
       }
 
-      // 4. Subtle on-screen scale overlay (top-left)
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
-      ctx.font = '10px ui-monospace, Consolas, monospace';
-      ctx.fillText(
-        `${formatVoltsPerDiv(vDiv)}/div  ·  ${formatTimePerDiv(tDiv)}/div`,
-        8,
-        13,
-      );
+      // 4. Subtle on-screen scale overlay (top-left) with crisp pill backing
+      const scaleText = `${formatVoltsPerDiv(vDiv)}/div  ·  ${formatTimePerDiv(tDiv)}/div`;
+      ctx.save();
+      ctx.font = '500 10px "JetBrains Mono", ui-monospace, Consolas, monospace';
+      const textMetrics = ctx.measureText(scaleText);
+      const pillW = Math.min(textMetrics.width + 12, width - 12);
+      ctx.fillStyle = 'rgba(7, 17, 21, 0.78)';
+      ctx.fillRect(6, 4, pillW, 15);
+      ctx.fillStyle = 'rgba(203, 213, 225, 0.85)';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(scaleText, 12, 11.5, Math.max(40, width - 24));
+      ctx.restore();
 
       rafId = window.requestAnimationFrame(drawFrame);
     };
@@ -297,28 +306,30 @@ export function Oscilloscope({
     };
   }, [dsoBufferRef]);
 
+  const ch1Freq = formatFreqParts(metrics.ch1Freq);
+
   return (
     <section className="vb-bezel-panel rounded-lg flex flex-col min-w-0 h-full overflow-hidden select-none">
       {/* Header Bar */}
       <div className="px-3 py-1.5 bg-[#1d242c] border-b border-black/50 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] font-semibold tracking-wide text-slate-200">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="panel-silkscreen text-[#CBD5E1] truncate">
             Digital Storage Oscilloscope (DSO)
           </span>
-          <span className="text-[9px] vb-mono text-emerald-300/80 px-1.5 py-0.2 rounded bg-emerald-950/60 border border-emerald-500/30">
+          <span className="text-[9px] font-semibold font-mono-tabular text-emerald-300/85 px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/30 shrink-0">
             TRIG AUTO
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           {/* Channel Enable Toggles */}
           <button
             type="button"
             onClick={() => setShowCh1((p) => !p)}
-            className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold vb-mono border cursor-pointer transition-colors ${
+            className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold font-mono-tabular border cursor-pointer transition-colors ${
               showCh1
                 ? 'bg-yellow-500/15 text-yellow-300 border-yellow-400/50'
-                : 'bg-slate-800/70 text-slate-500 border-slate-700'
+                : 'bg-slate-800/70 text-[#64748B] border-slate-700'
             }`}
           >
             CH1
@@ -326,10 +337,10 @@ export function Oscilloscope({
           <button
             type="button"
             onClick={() => setShowCh2((p) => !p)}
-            className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold vb-mono border cursor-pointer transition-colors ${
+            className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold font-mono-tabular border cursor-pointer transition-colors ${
               showCh2
                 ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/50'
-                : 'bg-slate-800/70 text-slate-500 border-slate-700'
+                : 'bg-slate-800/70 text-[#64748B] border-slate-700'
             }`}
           >
             CH2
@@ -337,10 +348,10 @@ export function Oscilloscope({
 
           {/* Clipping Warning Badge */}
           <div
-            className={`px-2 py-0.5 rounded text-[9.5px] font-bold vb-mono border flex items-center gap-1 transition-all ${
+            className={`px-2 py-0.5 rounded text-[9.5px] font-bold font-mono-tabular border flex items-center gap-1 transition-all ${
               metrics.isClipping
-                ? 'bg-red-950/90 text-red-300 border-red-500/70 shadow-[0_0_10px_rgba(239,68,68,0.4)] animate-pulse'
-                : 'bg-[#131920] text-slate-500 border-slate-700/60'
+                ? 'bg-red-950/90 text-red-200 border-red-500/70 shadow-[0_0_10px_rgba(239,68,68,0.4)] animate-pulse'
+                : 'bg-[#131920] text-[#64748B] border-slate-700/60'
             }`}
           >
             <AlertTriangle size={10} />
@@ -399,7 +410,9 @@ export function Oscilloscope({
               size="sm"
               accent="neutral"
               showValue
-              formatValue={(v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}d`}
+              formatValue={(v) =>
+                v < 0 ? `−${Math.abs(v).toFixed(1)} d` : `+${v.toFixed(1)} d`
+              }
               onChange={onChangeVerticalPosition}
             />
           </div>
@@ -408,25 +421,49 @@ export function Oscilloscope({
           <div className="grid grid-cols-2 gap-1.5 shrink-0">
             {/* CH1 Yellow Metric Card */}
             <div className="rounded-md bg-[#161c22] border border-yellow-400/35 px-2 py-1.5 shadow-[inset_0_1px_0_rgba(250,204,21,0.12)]">
-              <div className="flex items-center justify-between text-[9.5px] font-semibold text-yellow-300 leading-none mb-1">
+              <div className="flex items-center justify-between text-[9.5px] font-semibold tracking-[0.04em] text-yellow-300 leading-none mb-1">
                 <span className="truncate">CH1 · {ch1Label}</span>
               </div>
-              <div className="text-[11px] vb-mono text-slate-100 font-semibold leading-tight flex items-center justify-between gap-1">
-                <span>{metrics.ch1Vpp.toFixed(1)} Vpp</span>
-                <span className="text-slate-500">|</span>
-                <span className="text-yellow-200/90">{formatFreq(metrics.ch1Freq)}</span>
+              <div className="font-mono-tabular leading-tight flex items-baseline justify-between gap-1">
+                <span className="whitespace-nowrap">
+                  <strong className="text-[12px] font-bold text-[#F1F5F9]">
+                    {metrics.ch1Vpp.toFixed(1)}
+                  </strong>
+                  <span className="text-[9px] font-medium text-[#94A3B8] ml-0.5">Vpp</span>
+                </span>
+                <span className="text-[#475569] text-[10px]">|</span>
+                <span className="whitespace-nowrap">
+                  <strong className="text-[11.5px] font-semibold text-yellow-200">
+                    {ch1Freq.value}
+                  </strong>
+                  {ch1Freq.unit && (
+                    <span className="text-[9px] font-medium text-[#94A3B8] ml-0.5">
+                      {ch1Freq.unit}
+                    </span>
+                  )}
+                </span>
               </div>
             </div>
 
             {/* CH2 Cyan Metric Card */}
             <div className="rounded-md bg-[#161c22] border border-cyan-400/35 px-2 py-1.5 shadow-[inset_0_1px_0_rgba(34,211,238,0.12)]">
-              <div className="flex items-center justify-between text-[9.5px] font-semibold text-cyan-300 leading-none mb-1">
+              <div className="flex items-center justify-between text-[9.5px] font-semibold tracking-[0.04em] text-cyan-300 leading-none mb-1">
                 <span className="truncate">CH2 · {ch2Label}</span>
               </div>
-              <div className="text-[11px] vb-mono text-slate-100 font-semibold leading-tight flex items-center justify-between gap-1">
-                <span>{metrics.ch2Vdc.toFixed(2)} Vdc</span>
-                <span className="text-slate-500">|</span>
-                <span className="text-cyan-200/90">{metrics.ch2Ripple.toFixed(2)} Vpp</span>
+              <div className="font-mono-tabular leading-tight flex items-baseline justify-between gap-1">
+                <span className="whitespace-nowrap">
+                  <strong className="text-[12px] font-bold text-[#F1F5F9]">
+                    {formatSignedValue(metrics.ch2Vdc, 2)}
+                  </strong>
+                  <span className="text-[9px] font-medium text-[#94A3B8] ml-0.5">Vdc</span>
+                </span>
+                <span className="text-[#475569] text-[10px]">|</span>
+                <span className="whitespace-nowrap">
+                  <strong className="text-[11.5px] font-semibold text-cyan-200">
+                    {metrics.ch2Ripple.toFixed(2)}
+                  </strong>
+                  <span className="text-[9px] font-medium text-[#94A3B8] ml-0.5">Vpp</span>
+                </span>
               </div>
             </div>
           </div>

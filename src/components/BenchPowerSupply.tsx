@@ -26,13 +26,13 @@ export function BenchPowerSupply({
     <section className="vb-bezel-panel rounded-lg overflow-hidden shrink-0">
       {/* Header strip */}
       <div className="px-2.5 py-1.5 flex items-center justify-between bg-[#1d242c] border-b border-black/50">
-        <span className="text-[11px] font-semibold tracking-wide text-slate-200">
+        <span className="panel-silkscreen text-[#CBD5E1]">
           Bench Power Supply
         </span>
         <span
-          className={`text-[9px] font-bold px-1.5 py-0.5 rounded vb-mono tracking-wider ${
+          className={`text-[9px] font-bold px-1.5 py-0.5 rounded font-mono-tabular tracking-[0.08em] ${
             !settings.enabled
-              ? 'bg-slate-800 text-slate-400 border border-slate-700'
+              ? 'bg-slate-800 text-[#94A3B8] border border-slate-700'
               : inCurrentLimit
                 ? 'bg-amber-950/80 text-amber-300 border border-amber-500/50'
                 : isActiveInLab
@@ -48,47 +48,65 @@ export function BenchPowerSupply({
       <div className="vb-faceplate p-2.5 space-y-2.5">
         <div className="grid grid-cols-[1fr_auto] gap-2.5 items-center">
           {/* Dual Recessed LCD Display */}
-          <div className="vb-lcd rounded-md px-2.5 py-2 flex flex-col justify-between gap-1">
+          <div className="vb-lcd rounded-md px-2.5 py-2 flex flex-col justify-between gap-1.5">
             {/* Voltage Line */}
-            <div className="flex items-baseline justify-between">
-              <span className="text-[9px] uppercase tracking-wider text-slate-500">V</span>
-              <div className="relative text-right leading-none">
-                <span className="text-[21px] font-bold tracking-tight vb-lcd-dim select-none" aria-hidden="true">
+            <div className="flex items-baseline justify-between gap-1">
+              <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#64748B]">
+                V
+              </span>
+              <div className="relative text-right leading-none font-mono-tabular">
+                <span
+                  className="text-[22px] font-bold tracking-tight vb-lcd-dim select-none"
+                  aria-hidden="true"
+                >
                   88.88
                 </span>
                 <span
-                  className={`absolute inset-0 text-[21px] font-bold tracking-tight text-right ${
-                    settings.enabled ? 'vb-lcd-green' : 'text-slate-600'
+                  className={`absolute inset-0 text-[22px] font-bold text-right ${
+                    settings.enabled ? 'lcd-digits vb-lcd-green' : 'font-mono-tabular text-[#475569]'
                   }`}
                 >
                   {displayV.toFixed(2)}
                 </span>
               </div>
-              <span className="text-[11px] font-semibold text-emerald-400/80 ml-1">V</span>
+              <span className="text-[10.5px] font-medium text-emerald-400/70 font-mono-tabular ml-0.5">
+                V
+              </span>
             </div>
 
             <div className="h-px bg-emerald-500/10" />
 
             {/* Current Line */}
-            <div className="flex items-baseline justify-between">
-              <span className="text-[9px] uppercase tracking-wider text-slate-500">I</span>
-              <div className="relative text-right leading-none">
-                <span className="text-[19px] font-bold tracking-tight vb-lcd-dim select-none" aria-hidden="true">
+            <div className="flex items-baseline justify-between gap-1">
+              <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#64748B]">
+                I
+              </span>
+              <div className="relative text-right leading-none font-mono-tabular">
+                <span
+                  className="text-[19px] font-bold tracking-tight vb-lcd-dim select-none"
+                  aria-hidden="true"
+                >
                   8.88
                 </span>
                 <span
-                  className={`absolute inset-0 text-[19px] font-bold tracking-tight text-right ${
+                  className={`absolute inset-0 text-[19px] font-bold text-right ${
                     !settings.enabled
-                      ? 'text-slate-600'
+                      ? 'font-mono-tabular text-[#475569]'
                       : inCurrentLimit
-                        ? 'text-amber-400'
-                        : 'vb-lcd-cyan'
+                        ? 'lcd-digits vb-lcd-amber'
+                        : 'lcd-digits vb-lcd-cyan'
                   }`}
                 >
                   {displayA.toFixed(2)}
                 </span>
               </div>
-              <span className="text-[11px] font-semibold text-sky-400/80 ml-1">A</span>
+              <span
+                className={`text-[10.5px] font-medium font-mono-tabular ml-0.5 ${
+                  inCurrentLimit && settings.enabled ? 'text-amber-400/75' : 'text-sky-400/70'
+                }`}
+              >
+                A
+              </span>
             </div>
           </div>
 
@@ -132,9 +150,15 @@ export function BenchPowerSupply({
               size="sm"
             />
             <div className="flex flex-col leading-tight">
-              <span className="text-[9px] text-slate-400 uppercase tracking-wider">Set / Lim</span>
-              <span className="text-[10px] vb-mono text-slate-200">
-                {settings.voltage.toFixed(1)}V · {settings.currentLimit.toFixed(2)}A
+              <span className="text-[8.5px] font-semibold text-[#94A3B8] uppercase tracking-[0.12em]">
+                Set / Lim
+              </span>
+              <span className="text-[10.5px] font-mono-tabular text-[#F1F5F9] font-semibold">
+                {settings.voltage.toFixed(1)}
+                <span className="text-[9px] font-medium text-[#94A3B8] ml-0.5">V</span>
+                <span className="text-[#64748B] mx-1">·</span>
+                {settings.currentLimit.toFixed(2)}
+                <span className="text-[9px] font-medium text-[#94A3B8] ml-0.5">A</span>
               </span>
             </div>
           </div>

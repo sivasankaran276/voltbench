@@ -38,11 +38,11 @@ const VIEW_MODES: readonly { id: ViewMode; label: string }[] = [
   { id: 'schematic', label: 'Schematic' },
 ];
 
-function formatSimTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return '0.0 ms';
-  if (seconds >= 1) return `${seconds.toFixed(2)} s`;
-  if (seconds >= 1e-3) return `${(seconds * 1e3).toFixed(1)} ms`;
-  return `${(seconds * 1e6).toFixed(0)} µs`;
+function formatSimTimeParts(seconds: number): { value: string; unit: string } {
+  if (!Number.isFinite(seconds) || seconds < 0) return { value: '0.0', unit: 'ms' };
+  if (seconds >= 1) return { value: seconds.toFixed(2), unit: 's' };
+  if (seconds >= 1e-3) return { value: (seconds * 1e3).toFixed(1), unit: 'ms' };
+  return { value: (seconds * 1e6).toFixed(0), unit: 'µs' };
 }
 
 export function TopCommandBar({
@@ -63,6 +63,7 @@ export function TopCommandBar({
   onOpenLabManual,
 }: TopCommandBarProps) {
   const [copied, setCopied] = useState(false);
+  const simTimeParts = formatSimTimeParts(simTime);
 
   const handleShare = async () => {
     await onShareLabLink();
@@ -78,7 +79,7 @@ export function TopCommandBar({
           <div className="w-6 h-6 rounded-md bg-gradient-to-br from-amber-400 to-yellow-500 flex items-center justify-center shadow-[0_0_12px_rgba(250,204,21,0.4)]">
             <Zap size={14} className="text-slate-950 fill-slate-950" strokeWidth={2.5} />
           </div>
-          <span className="text-[15px] font-bold tracking-tight text-slate-100">
+          <span className="font-display text-[15.5px] font-bold tracking-[-0.02em] text-[#F1F5F9]">
             Volt<span className="text-amber-300">Bench</span>
           </span>
         </div>
@@ -90,10 +91,10 @@ export function TopCommandBar({
             aria-label="Lab Preset"
             value={activePresetId}
             onChange={(e) => onSelectPreset(e.target.value)}
-            className="appearance-none bg-[#161c23] hover:bg-[#1b232c] text-slate-200 text-xs font-medium pl-2.5 pr-7 py-1.5 rounded border border-slate-600/50 shadow-[inset_0_1px_2px_rgba(0,0,0,0.6)] focus:outline-none focus:border-cyan-400/70 cursor-pointer max-w-[270px] truncate"
+            className="appearance-none bg-[#161c23] hover:bg-[#1b232c] text-[#F1F5F9] text-xs font-medium pl-2.5 pr-7 py-1.5 rounded border border-slate-600/50 shadow-[inset_0_1px_2px_rgba(0,0,0,0.6)] focus:outline-none focus:border-cyan-400/70 cursor-pointer max-w-[270px] truncate"
           >
             {presets.map((preset) => (
-              <option key={preset.id} value={preset.id} className="bg-[#161c23] text-slate-100">
+              <option key={preset.id} value={preset.id} className="bg-[#161c23] text-[#F1F5F9]">
                 {preset.shortName}
               </option>
             ))}
@@ -109,7 +110,7 @@ export function TopCommandBar({
       <div className="flex items-center gap-2 shrink-0">
         {/* Status Badge */}
         <div
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold tracking-wide vb-mono ${
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded border text-[10.5px] font-semibold tracking-[0.08em] font-mono-tabular ${
             isRunning
               ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300 shadow-[inset_0_1px_0_rgba(57,255,156,0.12)]'
               : 'bg-amber-950/50 border-amber-500/40 text-amber-300'
@@ -130,7 +131,7 @@ export function TopCommandBar({
           type="button"
           onClick={onToggleRun}
           title={isRunning ? 'Pause simulation' : 'Resume simulation'}
-          className="vb-btn h-7 w-7 rounded flex items-center justify-center text-slate-200 hover:text-white cursor-pointer"
+          className="vb-btn h-7 w-7 rounded flex items-center justify-center text-[#CBD5E1] hover:text-[#F1F5F9] cursor-pointer"
         >
           {isRunning ? <Pause size={13} /> : <Play size={13} className="translate-x-[0.5px]" />}
         </button>
@@ -140,7 +141,7 @@ export function TopCommandBar({
           type="button"
           onClick={onSingleStep}
           title="Pause and advance one slow-motion timestep"
-          className="vb-btn h-7 px-2.5 rounded flex items-center gap-1.5 text-[11px] font-medium text-slate-200 hover:text-white cursor-pointer whitespace-nowrap"
+          className="vb-btn h-7 px-2.5 rounded flex items-center gap-1.5 text-[11px] font-medium text-[#CBD5E1] hover:text-[#F1F5F9] cursor-pointer whitespace-nowrap"
         >
           <StepForward size={13} className="text-cyan-300" />
           <span>Single Step (Slow-Mo)</span>
@@ -161,9 +162,12 @@ export function TopCommandBar({
         </div>
 
         {/* Live Time Readout */}
-        <div className="px-2 py-1 rounded bg-[#0e141a] border border-slate-700/60 shadow-[inset_0_1px_3px_rgba(0,0,0,0.85)] text-[11px] vb-mono text-slate-300 whitespace-nowrap min-w-[96px] text-center">
-          <span className="text-slate-500 mr-1">Time:</span>
-          <span className="text-cyan-200">{formatSimTime(simTime)}</span>
+        <div className="px-2.5 py-1 rounded bg-[#0e141a] border border-slate-700/60 shadow-[inset_0_1px_3px_rgba(0,0,0,0.85)] font-mono-tabular whitespace-nowrap min-w-[104px] flex items-baseline justify-center gap-1">
+          <span className="text-[9.5px] uppercase tracking-[0.1em] text-[#64748B] font-semibold">
+            T
+          </span>
+          <span className="text-[11.5px] font-semibold text-cyan-200">{simTimeParts.value}</span>
+          <span className="text-[9.5px] font-medium text-[#94A3B8]">{simTimeParts.unit}</span>
         </div>
       </div>
 
@@ -174,8 +178,8 @@ export function TopCommandBar({
         {/* Fault Injection Toggle */}
         <div className="flex items-center gap-1.5">
           <span
-            className={`text-[10px] font-bold tracking-wider uppercase whitespace-nowrap ${
-              faultInjection ? 'text-red-400' : 'text-slate-400'
+            className={`panel-silkscreen whitespace-nowrap transition-colors ${
+              faultInjection ? '!text-red-400' : ''
             }`}
           >
             Fault Injection
@@ -208,7 +212,7 @@ export function TopCommandBar({
                 className={`px-2.5 py-1 rounded text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap ${
                   active
                     ? 'bg-gradient-to-b from-[#34404d] to-[#252d36] text-cyan-200 border border-cyan-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_1px_4px_rgba(0,0,0,0.5)]'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                    : 'text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent'
                 }`}
               >
                 {tab.label}
@@ -222,10 +226,10 @@ export function TopCommandBar({
           type="button"
           onClick={handleShare}
           className={`vb-btn h-7 px-2.5 rounded flex items-center gap-1.5 text-[11px] font-medium cursor-pointer whitespace-nowrap ${
-            copied ? 'text-emerald-300 border-emerald-400/50' : 'text-slate-200 hover:text-white'
+            copied ? 'text-emerald-300 border-emerald-400/50' : 'text-[#CBD5E1] hover:text-[#F1F5F9]'
           }`}
         >
-          {copied ? <Check size={13} /> : <Share2 size={13} className="text-slate-300" />}
+          {copied ? <Check size={13} /> : <Share2 size={13} className="text-[#94A3B8]" />}
           <span>{copied ? 'Copied!' : 'Share Lab Link'}</span>
         </button>
 
@@ -245,7 +249,7 @@ export function TopCommandBar({
         <button
           type="button"
           onClick={onOpenLabManual}
-          className="vb-btn h-7 px-2.5 rounded flex items-center gap-1.5 text-[11px] font-medium text-slate-200 hover:text-white cursor-pointer whitespace-nowrap"
+          className="vb-btn h-7 px-2.5 rounded flex items-center gap-1.5 text-[11px] font-medium text-[#CBD5E1] hover:text-[#F1F5F9] cursor-pointer whitespace-nowrap"
         >
           <BookOpen size={13} className="text-amber-300" />
           <span>Lab Manual</span>

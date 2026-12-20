@@ -55,7 +55,7 @@ const CUTAWAY_TABS: ReadonlyArray<{
   shortSpec: string;
 }> = [
   { id: 'transformer', label: 'Transformer', shortSpec: 'E-I Core · AC Flux' },
-  { id: 'relay', label: 'SPDT Relay', shortSpec: '100Ω Coil · NC/NO' },
+  { id: 'relay', label: 'SPDT Relay', shortSpec: '100 Ω Coil · NC/NO' },
   { id: 'dc_motor', label: 'Brushed DC Motor', shortSpec: 'Stator · Commutator' },
 ];
 
@@ -241,7 +241,7 @@ export function Stage3D({
     if (cutawayDevice === 'relay') {
       return {
         title: 'SPDT ELECTROMAGNETIC RELAY',
-        driverHint: 'Sweep Bench PSU Voltage across 1.5V (drop-out) – 3.0V (pull-in)',
+        driverHint: 'Sweep Bench PSU Voltage across 1.5 V (drop-out) – 3.0 V (pull-in)',
         l1: 'Coil Current',
         l2: 'Active Contact',
         l3: 'Pull / Drop',
@@ -270,8 +270,10 @@ export function Stage3D({
             <div className="w-10 h-10 mx-auto rounded-lg bg-amber-950/70 border border-amber-500/40 flex items-center justify-center text-amber-300">
               <AlertTriangle size={20} />
             </div>
-            <h2 className="text-sm font-semibold text-slate-100">WebGL Context Interrupted</h2>
-            <p className="text-xs text-slate-400">
+            <h2 className="font-display text-sm font-semibold text-[#F1F5F9]">
+              WebGL Context Interrupted
+            </h2>
+            <p className="text-xs text-[#94A3B8] leading-relaxed">
               The browser paused the 3D GPU context. Click below to re-initialize the Dark-Studio 3D Bench.
             </p>
             <button
@@ -441,7 +443,7 @@ export function Stage3D({
             title="Adjust casing opacity (0% = full X-Ray clear, 100% = solid housing)"
           >
             <Eye size={12} className="text-cyan-300 shrink-0" />
-            <span className="text-[10px] font-semibold text-slate-300 whitespace-nowrap">
+            <span className="text-[10px] font-semibold text-[#CBD5E1] whitespace-nowrap">
               X-Ray Casing
             </span>
             <input
@@ -454,8 +456,9 @@ export function Stage3D({
               onChange={(e) => setCasingOpacityPct(Number(e.target.value))}
               className="vb-slider w-20 sm:w-24"
             />
-            <span className="text-[10px] vb-mono font-bold text-cyan-300 w-8 text-right">
-              {casingOpacityPct}%
+            <span className="text-[10.5px] font-mono-tabular font-bold text-cyan-300 w-9 text-right">
+              {casingOpacityPct}
+              <span className="text-[9px] font-medium text-[#94A3B8]">%</span>
             </span>
           </div>
         </div>
@@ -567,57 +570,57 @@ export function Stage3D({
           </div>
 
           {/* Bottom-Right Live Recessed LCD Cutaway HUD (Direct-DOM Ref Updates = 0 React Re-Renders) */}
-          <aside className="absolute bottom-3 right-3 z-20 w-[268px] vb-bezel-panel rounded-lg p-2.5 pointer-events-auto">
+          <aside className="absolute bottom-3 right-3 z-20 w-[274px] vb-bezel-panel rounded-lg p-2.5 pointer-events-auto">
             <div className="flex items-center justify-between gap-2 mb-1.5">
-              <span className="text-[9.5px] font-bold tracking-wider uppercase text-slate-200 flex items-center gap-1">
-                <Zap size={11} className="text-amber-400" />
-                <span>{hudMeta.title}</span>
+              <span className="panel-silkscreen text-[#CBD5E1] flex items-center gap-1 truncate">
+                <Zap size={11} className="text-amber-400 shrink-0" />
+                <span className="truncate">{hudMeta.title}</span>
               </span>
               <span
                 ref={statusBadgeRef}
-                className="text-[8.5px] font-bold vb-mono px-1.5 py-0.5 rounded bg-cyan-950/80 text-cyan-300 border border-cyan-500/40 whitespace-nowrap"
+                className="text-[8.5px] font-bold font-mono-tabular px-1.5 py-0.5 rounded bg-cyan-950/80 text-cyan-300 border border-cyan-500/40 whitespace-nowrap shrink-0"
               >
                 LIVE MNA
               </span>
             </div>
 
-            <div className="vb-lcd rounded-md p-2 grid grid-cols-3 gap-1.5">
-              <div>
-                <div className="text-[8.5px] uppercase text-slate-400 tracking-wide">
+            <div className="vb-lcd rounded-md p-2 grid grid-cols-3 gap-1.5 font-mono-tabular">
+              <div className="min-w-0">
+                <div className="text-[8.5px] font-semibold uppercase text-[#94A3B8] tracking-[0.08em] truncate">
                   {hudMeta.l1}
                 </div>
                 <div
                   ref={primaryValueRef}
-                  className="text-xs font-bold vb-lcd-green mt-0.5"
+                  className="text-[12px] font-bold lcd-digits vb-lcd-green mt-0.5 truncate"
                 >
                   0.00
                 </div>
               </div>
-              <div>
-                <div className="text-[8.5px] uppercase text-slate-400 tracking-wide">
+              <div className="min-w-0">
+                <div className="text-[8.5px] font-semibold uppercase text-[#94A3B8] tracking-[0.08em] truncate">
                   {hudMeta.l2}
                 </div>
                 <div
                   ref={secondaryValueRef}
-                  className="text-xs font-bold vb-lcd-cyan mt-0.5"
+                  className="text-[12px] font-bold lcd-digits vb-lcd-cyan mt-0.5 truncate"
                 >
                   0.00
                 </div>
               </div>
-              <div>
-                <div className="text-[8.5px] uppercase text-slate-400 tracking-wide">
+              <div className="min-w-0">
+                <div className="text-[8.5px] font-semibold uppercase text-[#94A3B8] tracking-[0.08em] truncate">
                   {hudMeta.l3}
                 </div>
                 <div
                   ref={tertiaryValueRef}
-                  className="text-xs font-bold text-amber-300 mt-0.5"
+                  className="text-[12px] font-bold lcd-digits vb-lcd-amber mt-0.5 truncate"
                 >
                   —
                 </div>
               </div>
             </div>
 
-            <p className="text-[9.5px] text-slate-400 mt-1.5 leading-snug">
+            <p className="text-[9.5px] text-[#94A3B8] mt-1.5 leading-snug">
               {hudMeta.driverHint}
             </p>
           </aside>
@@ -638,16 +641,16 @@ export function Stage3D({
       )}
 
       {/* Bottom-Left Subtle Studio Interaction Legend */}
-      <div className="absolute bottom-2.5 left-3 z-10 flex items-center gap-2 pointer-events-none text-[10px] text-slate-400">
+      <div className="absolute bottom-2.5 left-3 z-10 flex items-center gap-2 pointer-events-none text-[10px] text-[#94A3B8]">
         <span className="px-2 py-0.5 rounded bg-[#0f151d]/85 border border-slate-800/80">
           {stageMode === 'bench' ? (
             <>
-              <strong className="text-slate-200">{preset.code}</strong> · Drag to orbit · Click any{' '}
-              <strong className="text-slate-200">3D part</strong> to tune live
+              <strong className="font-semibold font-mono-tabular text-[#F1F5F9]">{preset.code}</strong> · Drag to orbit · Click any{' '}
+              <strong className="font-semibold text-[#F1F5F9]">3D part</strong> to tune live
             </>
           ) : (
             <>
-              Drag to inspect cutaway · Slide <strong className="text-slate-200">X-Ray Casing</strong> to peel housing
+              Drag to inspect cutaway · Slide <strong className="font-semibold text-[#F1F5F9]">X-Ray Casing</strong> to peel housing
             </>
           )}
         </span>

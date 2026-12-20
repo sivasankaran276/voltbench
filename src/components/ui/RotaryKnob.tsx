@@ -307,7 +307,7 @@ export function RotaryKnob({
 
   return (
     <div className="flex flex-col items-center select-none">
-      <span className="text-[10px] font-medium tracking-wide text-slate-300/90 leading-none mb-0.5 whitespace-nowrap">
+      <span className="text-[9.5px] font-semibold uppercase tracking-[0.1em] text-[#94A3B8] leading-none mb-0.5 whitespace-nowrap">
         {label}
       </span>
 
@@ -414,14 +414,14 @@ export function RotaryKnob({
       </div>
 
       {(minLabel || maxLabel) && (
-        <div className="flex items-center justify-between w-full px-1 -mt-1 text-[8px] text-slate-400/80 vb-mono">
+        <div className="flex items-center justify-between w-full px-0.5 -mt-1 text-[8px] text-[#94A3B8]/85 font-mono-tabular">
           <span>{minLabel ?? ''}</span>
           <span>{maxLabel ?? ''}</span>
         </div>
       )}
 
       {showValue && (
-        <span className="mt-0.5 text-[10px] vb-mono text-slate-300 leading-none">
+        <span className="mt-0.5 text-[10px] font-mono-tabular font-medium text-[#CBD5E1] leading-none">
           {formatted}
         </span>
       )}

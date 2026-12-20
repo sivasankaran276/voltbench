@@ -14,7 +14,7 @@ const DRAWER_ITEMS: readonly DrawerComponentItem[] = [
   {
     id: 'resistor',
     name: 'Resistors',
-    spec: '10 Ω – 1 MΩ · ¼W',
+    spec: '10 Ω – 1 MΩ · ¼ W',
     category: 'passive',
     icon: (
       <svg viewBox="0 0 64 28" className="w-12 h-6">
@@ -50,7 +50,7 @@ const DRAWER_ITEMS: readonly DrawerComponentItem[] = [
   {
     id: 'diode',
     name: 'Signal Diodes',
-    spec: '1N4007 · Vf 0.7V',
+    spec: '1N4007 · Vf 0.7 V',
     category: 'semiconductor',
     icon: (
       <svg viewBox="0 0 64 28" className="w-12 h-6">
@@ -92,7 +92,7 @@ const DRAWER_ITEMS: readonly DrawerComponentItem[] = [
       <svg viewBox="0 0 64 28" className="w-12 h-6">
         <rect x="14" y="6" width="36" height="16" rx="2" fill="#181c22" stroke="#64748b" strokeWidth="1.2" />
         <circle cx="19" cy="14" r="2" fill="#475569" />
-        <text x="34" y="16.5" textAnchor="middle" fill="#cbd5e1" fontSize="8" fontFamily="monospace" fontWeight="bold">
+        <text x="34" y="16.5" textAnchor="middle" fill="#cbd5e1" fontSize="8" fontFamily="'JetBrains Mono', ui-monospace, monospace" fontWeight="700">
           555
         </text>
         {[19, 27, 35, 43].map((x) => (
@@ -107,12 +107,12 @@ const DRAWER_ITEMS: readonly DrawerComponentItem[] = [
   {
     id: 'ic-lm741',
     name: 'LM741 Op-Amp',
-    spec: 'Aol 10⁵ · ±12V',
+    spec: 'Aol 10⁵ · ±12 V',
     category: 'ic',
     icon: (
       <svg viewBox="0 0 64 28" className="w-12 h-6">
         <rect x="14" y="6" width="36" height="16" rx="2" fill="#181c22" stroke="#64748b" strokeWidth="1.2" />
-        <text x="32" y="16.5" textAnchor="middle" fill="#38bdf8" fontSize="7.5" fontFamily="monospace" fontWeight="bold">
+        <text x="32" y="16.5" textAnchor="middle" fill="#38bdf8" fontSize="7.5" fontFamily="'JetBrains Mono', ui-monospace, monospace" fontWeight="700">
           LM741
         </text>
         {[19, 27, 35, 43].map((x) => (
@@ -127,7 +127,7 @@ const DRAWER_ITEMS: readonly DrawerComponentItem[] = [
   {
     id: 'switch-pot',
     name: 'Switches & Pots',
-    spec: 'SPDT · 10kΩ Pot',
+    spec: 'SPDT · 10 kΩ Pot',
     category: 'control',
     icon: (
       <svg viewBox="0 0 64 28" className="w-12 h-6">
@@ -158,7 +158,7 @@ const DRAWER_ITEMS: readonly DrawerComponentItem[] = [
   {
     id: 'relay',
     name: 'SPDT Relay',
-    spec: '100Ω Coil · NC/NO',
+    spec: '100 Ω Coil · NC/NO',
     category: 'machine',
     icon: (
       <svg viewBox="0 0 64 28" className="w-12 h-6">
@@ -181,7 +181,7 @@ const DRAWER_ITEMS: readonly DrawerComponentItem[] = [
         <rect x="14" y="5" width="30" height="18" rx="4" fill="#475569" stroke="#cbd5e1" strokeWidth="1.2" />
         <rect x="44" y="11" width="12" height="6" rx="1" fill="#cbd5e1" />
         <circle cx="29" cy="14" r="6" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.2" />
-        <text x="29" y="17" textAnchor="middle" fill="#38bdf8" fontSize="8" fontFamily="monospace" fontWeight="bold">
+        <text x="29" y="17" textAnchor="middle" fill="#38bdf8" fontSize="8" fontFamily="'JetBrains Mono', ui-monospace, monospace" fontWeight="700">
           M
         </text>
       </svg>
@@ -207,10 +207,10 @@ export function ComponentDrawer({
         onClick={() => setExpanded((prev) => !prev)}
         className="px-2.5 py-1.5 flex items-center justify-between bg-[#1d242c] border-b border-black/50 text-left cursor-pointer hover:bg-[#232b34] transition-colors shrink-0"
       >
-        <span className="text-[11px] font-semibold tracking-wide text-slate-200">
+        <span className="panel-silkscreen text-[#CBD5E1]">
           Tactile Component Drawer
         </span>
-        <span className="text-slate-400">
+        <span className="text-[#94A3B8]">
           {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
         </span>
       </button>
@@ -233,10 +233,10 @@ export function ComponentDrawer({
                 <div className="h-7 flex items-center justify-center mb-1">
                   {item.icon}
                 </div>
-                <span className="text-[10.5px] font-semibold text-slate-200 leading-tight">
+                <span className="text-[11px] font-semibold text-[#F1F5F9] leading-tight">
                   {item.name}
                 </span>
-                <span className="text-[9px] text-slate-400 vb-mono leading-tight mt-0.5 truncate w-full">
+                <span className="text-[9px] text-[#94A3B8] font-mono-tabular leading-tight mt-0.5 truncate w-full">
                   {item.spec}
                 </span>
               </button>

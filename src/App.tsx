@@ -21,7 +21,7 @@ export function App() {
   const [selectedDrawerItem, setSelectedDrawerItem] = useState<DrawerComponentItem | null>(null);
 
   return (
-    <div className="w-screen h-screen overflow-hidden flex flex-col vb-studio-bg text-slate-200">
+    <div className="w-screen h-screen overflow-hidden flex flex-col vb-studio-bg text-[#CBD5E1]">
       {/* Zone 1: Top Command Bar (48px) */}
       <TopCommandBar
         presets={sim.presets}
