@@ -1,13 +1,17 @@
-import { useState } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import { EquipmentRack } from './components/EquipmentRack';
 import type { DrawerComponentItem } from './components/ComponentDrawer';
 import { ExplainerPanel } from './components/ExplainerPanel';
 import { LabManualDrawer } from './components/LabManualDrawer';
 import { Oscilloscope } from './components/Oscilloscope';
 import { Stage2D } from './components/Stage2D';
-import { StagePlaceholder } from './components/StagePlaceholder';
+import { Stage3DErrorBoundary, Stage3DLoadingSkeleton } from './components/Stage3DBoundary';
 import { TopCommandBar } from './components/TopCommandBar';
 import { useSimulation } from './hooks/useSimulation';
+
+const LazyStage3D = lazy(() =>
+  import('./components/Stage3D').then((mod) => ({ default: mod.Stage3D })),
+);
 
 export function App() {
   const sim = useSimulation();
@@ -54,16 +58,27 @@ export function App() {
 
         {/* Right Side: Zone 3 (Center Stage) + Zone 4 (Bottom Instrumentation Dock) */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-          {/* Zone 3: Center Interactive Stage (2D Breadboard / Hybrid / Schematic or 3D Bench Placeholder) */}
+          {/* Zone 3: Center Interactive Stage (2D Breadboard / Hybrid / Schematic or Lazy 3D Bench) */}
           {sim.viewMode === '3d' ? (
-            <StagePlaceholder
-              viewMode={sim.viewMode}
-              preset={sim.activePreset}
-              result={sim.snapshot.result}
-              metrics={sim.snapshot.metrics}
-              faultInjection={sim.faultInjection}
-              selectedDrawerItem={selectedDrawerItem}
-            />
+            <Stage3DErrorBoundary onSwitchTo2D={() => sim.setViewMode('breadboard')}>
+              <Suspense fallback={<Stage3DLoadingSkeleton />}>
+                <LazyStage3D
+                  preset={sim.activePreset}
+                  displayCircuit={sim.displayCircuit}
+                  componentOverrides={sim.componentOverrides}
+                  onUpdateComponentOverride={sim.updateComponentOverride}
+                  onResetComponentOverride={sim.resetComponentOverride}
+                  result={sim.snapshot.result}
+                  latestResultRef={sim.latestResultRef}
+                  psu={sim.psu}
+                  funcGen={sim.funcGen}
+                  isRunning={sim.isRunning}
+                  speed={sim.speed}
+                  faultInjection={sim.faultInjection}
+                  selectedDrawerItem={selectedDrawerItem}
+                />
+              </Suspense>
+            </Stage3DErrorBoundary>
           ) : (
             <Stage2D
               mode={sim.viewMode}
