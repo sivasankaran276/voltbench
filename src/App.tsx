@@ -1,122 +1,106 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useState } from 'react';
+import { EquipmentRack } from './components/EquipmentRack';
+import type { DrawerComponentItem } from './components/ComponentDrawer';
+import { ExplainerPanel } from './components/ExplainerPanel';
+import { LabManualDrawer } from './components/LabManualDrawer';
+import { Oscilloscope } from './components/Oscilloscope';
+import { StagePlaceholder } from './components/StagePlaceholder';
+import { TopCommandBar } from './components/TopCommandBar';
+import { useSimulation } from './hooks/useSimulation';
 
-function App() {
-  const [count, setCount] = useState(0)
+export function App() {
+  const sim = useSimulation();
+  const [labManualOpen, setLabManualOpen] = useState(false);
+  const [selectedDrawerItem, setSelectedDrawerItem] = useState<DrawerComponentItem | null>(null);
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+    <div className="w-screen h-screen overflow-hidden flex flex-col vb-studio-bg text-slate-200">
+      {/* Zone 1: Top Command Bar (48px) */}
+      <TopCommandBar
+        presets={sim.presets}
+        activePresetId={sim.activePreset.id}
+        onSelectPreset={sim.selectPreset}
+        isRunning={sim.isRunning}
+        onToggleRun={sim.toggleRun}
+        onSingleStep={sim.singleStep}
+        speed={sim.speed}
+        onChangeSpeed={sim.setSpeed}
+        simTime={sim.snapshot.simTime}
+        faultInjection={sim.faultInjection}
+        onToggleFaultInjection={sim.toggleFaultInjection}
+        viewMode={sim.viewMode}
+        onChangeViewMode={sim.setViewMode}
+        onShareLabLink={sim.shareLabLink}
+        onOpenLabManual={() => setLabManualOpen(true)}
+      />
 
-      <div className="ticks"></div>
+      {/* Main Workbench Area: Left Equipment Rack + Right Column (Center Stage + Bottom Dock) */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Zone 2: Left Equipment Rack (280px) */}
+        <EquipmentRack
+          psu={sim.psu}
+          psuMeasuredVoltage={sim.snapshot.psuMeasuredVoltage}
+          psuMeasuredCurrent={sim.snapshot.psuMeasuredCurrent}
+          psuInCurrentLimit={sim.snapshot.psuInCurrentLimit}
+          psuActiveInLab={sim.activePreset.usesPsu}
+          onChangePsu={sim.updatePsu}
+          funcGen={sim.funcGen}
+          onChangeFuncGen={sim.updateFuncGen}
+          onSelectWaveform={sim.setWaveform}
+          selectedDrawerItem={selectedDrawerItem}
+          onSelectDrawerItem={setSelectedDrawerItem}
+        />
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+        {/* Right Side: Zone 3 (Center Stage) + Zone 4 (Bottom Instrumentation Dock) */}
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+          {/* Zone 3: Center Stage Placeholder */}
+          <StagePlaceholder
+            viewMode={sim.viewMode}
+            preset={sim.activePreset}
+            result={sim.snapshot.result}
+            metrics={sim.snapshot.metrics}
+            faultInjection={sim.faultInjection}
+            selectedDrawerItem={selectedDrawerItem}
+          />
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+          {/* Zone 4: Bottom Instrumentation Dock (220px) */}
+          <footer className="h-[220px] shrink-0 border-t border-black/70 bg-[#12171e]/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-2.5 flex gap-2.5 overflow-hidden">
+            {/* Left 60%: Digital Storage Oscilloscope */}
+            <div className="basis-[60%] min-w-0 h-full">
+              <Oscilloscope
+                dsoBufferRef={sim.dsoBufferRef}
+                metrics={sim.snapshot.metrics}
+                ch1Label={sim.activePreset.ch1Probe.label}
+                ch2Label={sim.activePreset.ch2Probe.label}
+                voltsPerDiv={sim.voltsPerDiv}
+                onChangeVoltsPerDiv={sim.setVoltsPerDiv}
+                timePerDiv={sim.timePerDiv}
+                onChangeTimePerDiv={sim.setTimePerDiv}
+                verticalPosition={sim.verticalPosition}
+                onChangeVerticalPosition={sim.setVerticalPosition}
+              />
+            </div>
+
+            {/* Right 40%: Lab Assistant & Real-Time Explainer */}
+            <div className="basis-[40%] min-w-0 h-full">
+              <ExplainerPanel
+                explanation={sim.snapshot.result.explanation}
+                faults={sim.snapshot.result.faults}
+                converged={sim.snapshot.result.converged}
+              />
+            </div>
+          </footer>
+        </div>
+      </div>
+
+      <LabManualDrawer
+        open={labManualOpen}
+        onClose={() => setLabManualOpen(false)}
+        preset={sim.activePreset}
+        faultInjection={sim.faultInjection}
+      />
+    </div>
+  );
 }
 
-export default App
+export default App;

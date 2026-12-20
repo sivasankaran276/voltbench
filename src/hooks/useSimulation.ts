@@ -1,0 +1,684 @@
+import LZString from 'lz-string';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createInitialState,
+  stepTransient,
+} from '../engine';
+import type {
+  AcWaveform,
+  Circuit,
+  SimulationResult,
+  SimulationState,
+} from '../engine';
+import {
+  STARTER_LAB_PRESETS,
+  getPresetById,
+} from '../data/starterCircuits';
+import type {
+  BenchPsuSettings,
+  FunctionGenSettings,
+  LabPreset,
+} from '../data/starterCircuits';
+
+export type ViewMode = '3d' | 'breadboard' | 'hybrid' | 'schematic';
+
+export const DSO_BUFFER_CAPACITY = 2048;
+
+export interface DsoRingBuffer {
+  readonly capacity: number;
+  time: Float32Array;
+  ch1: Float32Array;
+  ch2: Float32Array;
+  head: number;
+  count: number;
+  lastDt: number;
+}
+
+export interface ScopeMetrics {
+  ch1Vpp: number;
+  ch1Vdc: number;
+  ch1Freq: number;
+  ch2Vpp: number;
+  ch2Vdc: number;
+  ch2Ripple: number;
+  isClipping: boolean;
+  clipReason: string | null;
+}
+
+export interface SimulationSnapshot {
+  result: SimulationResult;
+  simTime: number;
+  metrics: ScopeMetrics;
+  psuMeasuredVoltage: number;
+  psuMeasuredCurrent: number;
+  psuInCurrentLimit: boolean;
+}
+
+interface SerializedLabState {
+  presetId?: string;
+  psu?: Partial<BenchPsuSettings>;
+  funcGen?: Partial<FunctionGenSettings>;
+  faultInjection?: boolean;
+  viewMode?: ViewMode;
+}
+
+function createRingBuffer(capacity: number): DsoRingBuffer {
+  return {
+    capacity,
+    time: new Float32Array(capacity),
+    ch1: new Float32Array(capacity),
+    ch2: new Float32Array(capacity),
+    head: 0,
+    count: 0,
+    lastDt: 0.0002,
+  };
+}
+
+function pushSample(buf: DsoRingBuffer, t: number, v1: number, v2: number, dt: number): void {
+  buf.time[buf.head] = t;
+  buf.ch1[buf.head] = v1;
+  buf.ch2[buf.head] = v2;
+  buf.head = (buf.head + 1) % buf.capacity;
+  if (buf.count < buf.capacity) {
+    buf.count += 1;
+  }
+  buf.lastDt = dt;
+}
+
+function clearRingBuffer(buf: DsoRingBuffer): void {
+  buf.head = 0;
+  buf.count = 0;
+}
+
+function sampleProbe(
+  nodeVoltages: Record<string, number>,
+  posNode: string,
+  negNode?: string,
+): number {
+  const vp = nodeVoltages[posNode] ?? 0;
+  const vn = negNode ? (nodeVoltages[negNode] ?? 0) : 0;
+  const diff = vp - vn;
+  return Number.isFinite(diff) ? diff : 0;
+}
+
+function computeAdaptiveDt(preset: LabPreset, funcGen: FunctionGenSettings): number {
+  if (preset.usesFuncGen && funcGen.frequency > 0) {
+    // 80 samples per AC cycle gives crisp Backward Euler accuracy and smooth DSO traces across 1 Hz .. 10 kHz
+    const targetDt = 1 / (funcGen.frequency * 80);
+    return Math.min(Math.max(targetDt, 1e-6), 0.005);
+  }
+  return 0.00025;
+}
+
+function computeScopeMetrics(
+  buf: DsoRingBuffer,
+  result: SimulationResult,
+  voltsPerDiv: number,
+  funcGenFreq: number,
+  usesFuncGen: boolean,
+): ScopeMetrics {
+  const count = buf.count;
+  if (count < 4) {
+    return {
+      ch1Vpp: 0,
+      ch1Vdc: 0,
+      ch1Freq: 0,
+      ch2Vpp: 0,
+      ch2Vdc: 0,
+      ch2Ripple: 0,
+      isClipping: result.faults.some((f) => f.type === 'RAIL_CLIPPING'),
+      clipReason: result.faults.some((f) => f.type === 'RAIL_CLIPPING') ? 'RAIL' : null,
+    };
+  }
+
+  // Analyze recent window covering ~3 cycles (or last 240 samples) so startup transients don't skew steady-state ripple
+  const samplesPerCycle =
+    usesFuncGen && funcGenFreq > 0 && buf.lastDt > 0
+      ? Math.round(1 / (funcGenFreq * buf.lastDt))
+      : 100;
+  const windowLen = Math.min(count, Math.max(samplesPerCycle * 3, 120), 640);
+  const startOffset = count - windowLen;
+  const oldestIdx = (buf.head - count + buf.capacity) % buf.capacity;
+
+  let ch1Min = Infinity;
+  let ch1Max = -Infinity;
+  let ch1Sum = 0;
+  let ch2Min = Infinity;
+  let ch2Max = -Infinity;
+  let ch2Sum = 0;
+
+  for (let i = startOffset; i < count; i++) {
+    const idx = (oldestIdx + i) % buf.capacity;
+    const v1 = buf.ch1[idx];
+    const v2 = buf.ch2[idx];
+    if (v1 < ch1Min) ch1Min = v1;
+    if (v1 > ch1Max) ch1Max = v1;
+    ch1Sum += v1;
+    if (v2 < ch2Min) ch2Min = v2;
+    if (v2 > ch2Max) ch2Max = v2;
+    ch2Sum += v2;
+  }
+
+  const ch1Vdc = ch1Sum / windowLen;
+  const ch2Vdc = ch2Sum / windowLen;
+  const ch1Vpp = Math.max(0, ch1Max - ch1Min);
+  const ch2Vpp = Math.max(0, ch2Max - ch2Min);
+
+  // Measure CH1 frequency via rising crossings across CH1 midpoint
+  let ch1Freq = 0;
+  if (ch1Vpp > 0.05) {
+    const mid = (ch1Min + ch1Max) / 2;
+    const crossings: number[] = [];
+    let prevV = buf.ch1[(oldestIdx + startOffset) % buf.capacity];
+    let prevT = buf.time[(oldestIdx + startOffset) % buf.capacity];
+
+    for (let i = startOffset + 1; i < count; i++) {
+      const idx = (oldestIdx + i) % buf.capacity;
+      const v = buf.ch1[idx];
+      const t = buf.time[idx];
+      if (prevV < mid && v >= mid) {
+        const frac = v !== prevV ? (mid - prevV) / (v - prevV) : 0;
+        crossings.push(prevT + frac * (t - prevT));
+      }
+      prevV = v;
+      prevT = t;
+    }
+
+    if (crossings.length >= 2) {
+      const avgPeriod =
+        (crossings[crossings.length - 1] - crossings[0]) / (crossings.length - 1);
+      if (avgPeriod > 0 && Number.isFinite(avgPeriod)) {
+        ch1Freq = 1 / avgPeriod;
+      }
+    }
+  }
+
+  // Detect op-amp rail clipping or scope vertical overdrive
+  const hasRailClip =
+    result.faults.some((f) => f.type === 'RAIL_CLIPPING') ||
+    Object.values(result.components).some((c) => c.clipping === true);
+  const halfScreenVolts = voltsPerDiv * 4;
+  const ch1Over = Math.max(Math.abs(ch1Max), Math.abs(ch1Min)) > halfScreenVolts * 1.02;
+  const ch2Over = Math.max(Math.abs(ch2Max), Math.abs(ch2Min)) > halfScreenVolts * 1.02;
+
+  const isClipping = hasRailClip || ch1Over || ch2Over;
+  const clipReason = hasRailClip ? 'RAIL CLIPPING' : ch1Over || ch2Over ? 'SCOPE CLIP' : null;
+
+  return {
+    ch1Vpp,
+    ch1Vdc,
+    ch1Freq,
+    ch2Vpp,
+    ch2Vdc,
+    ch2Ripple: ch2Vpp,
+    isClipping,
+    clipReason,
+  };
+}
+
+function readInitialHashState(): SerializedLabState | null {
+  try {
+    const hash = window.location.hash;
+    if (!hash.startsWith('#lab=')) return null;
+    const encoded = hash.slice(5);
+    const json = LZString.decompressFromEncodedURIComponent(encoded);
+    if (!json) return null;
+    return JSON.parse(json) as SerializedLabState;
+  } catch {
+    return null;
+  }
+}
+
+function stepCircuitWithPsuLimit(
+  baseCircuit: Circuit,
+  prevState: SimulationState,
+  currentPsu: BenchPsuSettings,
+  dt: number,
+): SimulationResult {
+  let res = stepTransient(baseCircuit, prevState, dt);
+
+  const dcComp = baseCircuit.components.find((c) => c.type === 'dc_source');
+  if (dcComp && dcComp.type === 'dc_source' && currentPsu.enabled) {
+    const dcReadout = res.components[dcComp.id];
+    const measuredI = Math.abs(dcReadout?.current ?? 0);
+    if (measuredI > currentPsu.currentLimit + 1e-6 && measuredI > 1e-9) {
+      const scale = currentPsu.currentLimit / measuredI;
+      const clampedCircuit: Circuit = {
+        ...baseCircuit,
+        components: baseCircuit.components.map((c) =>
+          c.id === dcComp.id && c.type === 'dc_source'
+            ? { ...c, voltage: currentPsu.voltage * scale }
+            : c,
+        ),
+      };
+      res = stepTransient(clampedCircuit, prevState, dt);
+    }
+  }
+
+  return res;
+}
+
+function createSnapshot(
+  circuit: Circuit,
+  preset: LabPreset,
+  currentPsu: BenchPsuSettings,
+  currentFg: FunctionGenSettings,
+  currentVoltsPerDiv: number,
+  buf: DsoRingBuffer,
+  res: SimulationResult,
+): SimulationSnapshot {
+  const dcComp = circuit.components.find((c) => c.type === 'dc_source');
+  const dcReadout = dcComp ? res.components[dcComp.id] : undefined;
+
+  const psuMeasuredVoltage = currentPsu.enabled
+    ? dcReadout
+      ? Math.abs(dcReadout.voltageDrop)
+      : currentPsu.voltage
+    : 0;
+  const psuMeasuredCurrent = currentPsu.enabled && dcReadout ? Math.abs(dcReadout.current) : 0;
+  const psuInCurrentLimit =
+    currentPsu.enabled &&
+    dcReadout !== undefined &&
+    psuMeasuredCurrent >= currentPsu.currentLimit * 0.985 &&
+    psuMeasuredVoltage < currentPsu.voltage - 0.02;
+
+  const metrics = computeScopeMetrics(
+    buf,
+    res,
+    currentVoltsPerDiv,
+    currentFg.frequency,
+    preset.usesFuncGen,
+  );
+
+  return {
+    result: res,
+    simTime: res.time,
+    metrics,
+    psuMeasuredVoltage,
+    psuMeasuredCurrent,
+    psuInCurrentLimit,
+  };
+}
+
+function createWarmupBundle(
+  circuit: Circuit,
+  preset: LabPreset,
+  currentPsu: BenchPsuSettings,
+  currentFg: FunctionGenSettings,
+  currentVoltsPerDiv: number,
+) {
+  let state = createInitialState(circuit);
+  const buffer = createRingBuffer(DSO_BUFFER_CAPACITY);
+  const dt = computeAdaptiveDt(preset, currentFg);
+
+  let lastRes: SimulationResult | null = null;
+  for (let i = 0; i < 320; i++) {
+    lastRes = stepCircuitWithPsuLimit(circuit, state, currentPsu, dt);
+    state = lastRes.state;
+    const v1 = sampleProbe(lastRes.nodeVoltages, preset.ch1Probe.posNode, preset.ch1Probe.negNode);
+    const v2 = sampleProbe(lastRes.nodeVoltages, preset.ch2Probe.posNode, preset.ch2Probe.negNode);
+    pushSample(buffer, lastRes.time, v1, v2, dt);
+  }
+
+  const finalRes = lastRes!;
+  const snapshot = createSnapshot(
+    circuit,
+    preset,
+    currentPsu,
+    currentFg,
+    currentVoltsPerDiv,
+    buffer,
+    finalRes,
+  );
+
+  return { state, buffer, lastResult: finalRes, snapshot };
+}
+
+export function useSimulation() {
+  const initialHash = useMemo(() => readInitialHashState(), []);
+  const initialPreset = useMemo(
+    () => getPresetById(initialHash?.presetId ?? STARTER_LAB_PRESETS[0].id),
+    [initialHash],
+  );
+
+  const [presetId, setPresetId] = useState<string>(initialPreset.id);
+  const [viewMode, setViewMode] = useState<ViewMode>(initialHash?.viewMode ?? 'breadboard');
+  const [isRunning, setIsRunning] = useState<boolean>(true);
+  const [speed, setSpeed] = useState<number>(0.45); // 0.05 .. 1.0
+  const [faultInjection, setFaultInjection] = useState<boolean>(
+    initialHash?.faultInjection ?? false,
+  );
+
+  const [psu, setPsuState] = useState<BenchPsuSettings>(() => ({
+    ...initialPreset.defaultPsu,
+    ...(initialHash?.psu ?? {}),
+  }));
+
+  const [funcGen, setFuncGenState] = useState<FunctionGenSettings>(() => ({
+    ...initialPreset.defaultFuncGen,
+    ...(initialHash?.funcGen ?? {}),
+  }));
+
+  const [voltsPerDiv, setVoltsPerDiv] = useState<number>(initialPreset.defaultVoltsPerDiv);
+  const [timePerDiv, setTimePerDiv] = useState<number>(initialPreset.defaultTimePerDiv);
+  const [verticalPosition, setVerticalPosition] = useState<number>(0);
+
+  const activePreset = useMemo(() => getPresetById(presetId), [presetId]);
+
+  const activeCircuit = useMemo(
+    () => activePreset.buildCircuit(psu, funcGen, faultInjection),
+    [activePreset, psu, funcGen, faultInjection],
+  );
+
+  // Pure one-time initial warmup (no ref reads/writes during render)
+  const [initialWarmup] = useState(() =>
+    createWarmupBundle(
+      initialPreset.buildCircuit(
+        { ...initialPreset.defaultPsu, ...(initialHash?.psu ?? {}) },
+        { ...initialPreset.defaultFuncGen, ...(initialHash?.funcGen ?? {}) },
+        initialHash?.faultInjection ?? false,
+      ),
+      initialPreset,
+      { ...initialPreset.defaultPsu, ...(initialHash?.psu ?? {}) },
+      { ...initialPreset.defaultFuncGen, ...(initialHash?.funcGen ?? {}) },
+      initialPreset.defaultVoltsPerDiv,
+    ),
+  );
+
+  // Refs for hot 60fps loop (zero React allocations per step)
+  const circuitRef = useRef<Circuit>(activeCircuit);
+  const presetRef = useRef<LabPreset>(activePreset);
+  const psuRef = useRef<BenchPsuSettings>(psu);
+  const funcGenRef = useRef<FunctionGenSettings>(funcGen);
+  const speedRef = useRef<number>(speed);
+  const voltsPerDivRef = useRef<number>(voltsPerDiv);
+
+  const simStateRef = useRef<SimulationState>(initialWarmup.state);
+  const dsoBufferRef = useRef<DsoRingBuffer>(initialWarmup.buffer);
+  const latestResultRef = useRef<SimulationResult | null>(initialWarmup.lastResult);
+  const lastUiPushRef = useRef<number>(0);
+
+  const [snapshot, setSnapshot] = useState<SimulationSnapshot>(initialWarmup.snapshot);
+
+  useEffect(() => {
+    circuitRef.current = activeCircuit;
+    presetRef.current = activePreset;
+    psuRef.current = psu;
+    funcGenRef.current = funcGen;
+    speedRef.current = speed;
+    voltsPerDivRef.current = voltsPerDiv;
+  }, [activeCircuit, activePreset, psu, funcGen, speed, voltsPerDiv]);
+
+  // Execute one transient step with optional Bench PSU constant-current (CC) limiting
+  const executeSingleStep = useCallback((dt: number): SimulationResult => {
+    const preset = presetRef.current;
+    const res = stepCircuitWithPsuLimit(
+      circuitRef.current,
+      simStateRef.current,
+      psuRef.current,
+      dt,
+    );
+
+    simStateRef.current = res.state;
+    latestResultRef.current = res;
+
+    const v1 = sampleProbe(res.nodeVoltages, preset.ch1Probe.posNode, preset.ch1Probe.negNode);
+    const v2 = sampleProbe(res.nodeVoltages, preset.ch2Probe.posNode, preset.ch2Probe.negNode);
+    pushSample(dsoBufferRef.current, res.time, v1, v2, dt);
+
+    return res;
+  }, []);
+
+  const buildSnapshotFromResult = useCallback((res: SimulationResult): SimulationSnapshot => {
+    return createSnapshot(
+      circuitRef.current,
+      presetRef.current,
+      psuRef.current,
+      funcGenRef.current,
+      voltsPerDivRef.current,
+      dsoBufferRef.current,
+      res,
+    );
+  }, []);
+
+  // Pre-warm helper for preset switches (called strictly from event handlers)
+  const prewarmSimulation = useCallback(
+    (
+      circuit: Circuit,
+      preset: LabPreset,
+      currentPsu: BenchPsuSettings,
+      currentFg: FunctionGenSettings,
+      currentVoltsPerDiv: number,
+    ): SimulationSnapshot => {
+      circuitRef.current = circuit;
+      presetRef.current = preset;
+      psuRef.current = currentPsu;
+      funcGenRef.current = currentFg;
+      voltsPerDivRef.current = currentVoltsPerDiv;
+
+      simStateRef.current = createInitialState(circuit);
+      clearRingBuffer(dsoBufferRef.current);
+
+      const dt = computeAdaptiveDt(preset, currentFg);
+      let lastRes: SimulationResult | null = null;
+      for (let i = 0; i < 320; i++) {
+        lastRes = executeSingleStep(dt);
+      }
+
+      return buildSnapshotFromResult(lastRes!);
+    },
+    [buildSnapshotFromResult, executeSingleStep],
+  );
+
+  // Main 60fps requestAnimationFrame physics loop with throttled ~16.6 Hz React state updates
+  useEffect(() => {
+    if (!isRunning) return;
+
+    let rafId = 0;
+    let lastFrameTs = performance.now();
+    let timeAccumulator = 0;
+
+    const tick = (now: number) => {
+      const elapsedSec = Math.min(Math.max((now - lastFrameTs) / 1000, 0), 0.05);
+      lastFrameTs = now;
+
+      const preset = presetRef.current;
+      const fg = funcGenRef.current;
+      const dt = computeAdaptiveDt(preset, fg);
+
+      // Scale sim advancement smoothly relative to frequency so 1 Hz..10 kHz all stay 60fps & legible
+      const speedVal = speedRef.current; // 0.05..1.0
+      const simRate =
+        preset.usesFuncGen && fg.frequency > 0
+          ? (speedVal * 5.0) / fg.frequency // up to 5 cycles/sec at 100% speed
+          : speedVal * 0.12; // 120 ms/sec for pure DC labs
+
+      timeAccumulator += elapsedSec * simRate;
+
+      const maxStepsPerFrame = 36;
+      let stepsRun = 0;
+      let lastRes = latestResultRef.current;
+
+      while (timeAccumulator >= dt && stepsRun < maxStepsPerFrame) {
+        lastRes = executeSingleStep(dt);
+        timeAccumulator -= dt;
+        stepsRun += 1;
+      }
+
+      // Discard leftover backlog if capped
+      if (stepsRun >= maxStepsPerFrame) {
+        timeAccumulator = 0;
+      }
+
+      // Throttle React state updates to ~16.6 Hz (every 60ms) to avoid React churn
+      if (lastRes && now - lastUiPushRef.current >= 60) {
+        lastUiPushRef.current = now;
+        setSnapshot(buildSnapshotFromResult(lastRes));
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [buildSnapshotFromResult, executeSingleStep, isRunning]);
+
+  // If paused and the user adjusts a knob/switch, solve 1 step immediately so LCD/Stage reflect the change
+  const refreshIfPaused = useCallback(
+    (
+      nextCircuit: Circuit,
+      nextPreset: LabPreset,
+      nextPsu: BenchPsuSettings,
+      nextFg: FunctionGenSettings,
+    ) => {
+      circuitRef.current = nextCircuit;
+      presetRef.current = nextPreset;
+      psuRef.current = nextPsu;
+      funcGenRef.current = nextFg;
+      if (!isRunning) {
+        const dt = computeAdaptiveDt(nextPreset, nextFg);
+        const res = executeSingleStep(dt);
+        setSnapshot(buildSnapshotFromResult(res));
+      }
+    },
+    [buildSnapshotFromResult, executeSingleStep, isRunning],
+  );
+
+  const selectPreset = useCallback(
+    (nextPresetId: string) => {
+      const nextPreset = getPresetById(nextPresetId);
+      setPresetId(nextPreset.id);
+      setPsuState(nextPreset.defaultPsu);
+      setFuncGenState(nextPreset.defaultFuncGen);
+      setFaultInjection(false);
+      setVoltsPerDiv(nextPreset.defaultVoltsPerDiv);
+      setTimePerDiv(nextPreset.defaultTimePerDiv);
+      setVerticalPosition(0);
+
+      const nextCircuit = nextPreset.buildCircuit(
+        nextPreset.defaultPsu,
+        nextPreset.defaultFuncGen,
+        false,
+      );
+      const nextSnap = prewarmSimulation(
+        nextCircuit,
+        nextPreset,
+        nextPreset.defaultPsu,
+        nextPreset.defaultFuncGen,
+        nextPreset.defaultVoltsPerDiv,
+      );
+      setSnapshot(nextSnap);
+    },
+    [prewarmSimulation],
+  );
+
+  const toggleRun = useCallback(() => {
+    setIsRunning((prev) => !prev);
+  }, []);
+
+  const singleStep = useCallback(() => {
+    setIsRunning(false);
+    const dt = computeAdaptiveDt(presetRef.current, funcGenRef.current);
+    // Advance a visible slow-motion step (~1/20th of a cycle = 4 solver sub-steps)
+    let res = latestResultRef.current;
+    for (let i = 0; i < 4; i++) {
+      res = executeSingleStep(dt);
+    }
+    if (res) {
+      setSnapshot(buildSnapshotFromResult(res));
+    }
+  }, [buildSnapshotFromResult, executeSingleStep]);
+
+  const updatePsu = useCallback(
+    (patch: Partial<BenchPsuSettings>) => {
+      setPsuState((prev) => {
+        const next = { ...prev, ...patch };
+        const nextCircuit = activePreset.buildCircuit(next, funcGenRef.current, faultInjection);
+        refreshIfPaused(nextCircuit, activePreset, next, funcGenRef.current);
+        return next;
+      });
+    },
+    [activePreset, faultInjection, refreshIfPaused],
+  );
+
+  const updateFuncGen = useCallback(
+    (patch: Partial<FunctionGenSettings>) => {
+      setFuncGenState((prev) => {
+        const next = { ...prev, ...patch };
+        // Auto-adjust timebase smoothly if frequency changes across orders of magnitude? Keep user knob authoritative,
+        // just update circuit immediately.
+        const nextCircuit = activePreset.buildCircuit(psuRef.current, next, faultInjection);
+        refreshIfPaused(nextCircuit, activePreset, psuRef.current, next);
+        return next;
+      });
+    },
+    [activePreset, faultInjection, refreshIfPaused],
+  );
+
+  const toggleFaultInjection = useCallback(
+    (nextFault: boolean) => {
+      setFaultInjection(nextFault);
+      const nextCircuit = activePreset.buildCircuit(psuRef.current, funcGenRef.current, nextFault);
+      refreshIfPaused(nextCircuit, activePreset, psuRef.current, funcGenRef.current);
+    },
+    [activePreset, refreshIfPaused],
+  );
+
+  const setWaveform = useCallback(
+    (waveform: AcWaveform) => {
+      updateFuncGen({ waveform });
+    },
+    [updateFuncGen],
+  );
+
+  const shareLabLink = useCallback(async (): Promise<string> => {
+    const payload: SerializedLabState = {
+      presetId,
+      psu,
+      funcGen,
+      faultInjection,
+      viewMode,
+    };
+    const encoded = LZString.compressToEncodedURIComponent(JSON.stringify(payload));
+    const url = `${window.location.origin}${window.location.pathname}#lab=${encoded}`;
+    window.history.replaceState(null, '', `#lab=${encoded}`);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      }
+    } catch {
+      // Clipboard may be unavailable in non-HTTPS contexts; URL hash is still updated
+    }
+    return url;
+  }, [faultInjection, funcGen, presetId, psu, viewMode]);
+
+  return {
+    presets: STARTER_LAB_PRESETS,
+    activePreset,
+    activeCircuit,
+    viewMode,
+    setViewMode,
+    isRunning,
+    toggleRun,
+    singleStep,
+    speed,
+    setSpeed,
+    faultInjection,
+    toggleFaultInjection,
+    psu,
+    updatePsu,
+    funcGen,
+    updateFuncGen,
+    setWaveform,
+    voltsPerDiv,
+    setVoltsPerDiv,
+    timePerDiv,
+    setTimePerDiv,
+    verticalPosition,
+    setVerticalPosition,
+    dsoBufferRef,
+    snapshot,
+    selectPreset,
+    shareLabLink,
+  };
+}
