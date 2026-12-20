@@ -1,0 +1,314 @@
+import { AlertTriangle, Sparkles, Zap } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import type { RefObject } from 'react';
+import type { LabPreset, ScopeProbeDef } from '../../data/starterCircuits';
+import type { Circuit, SimulationResult } from '../../engine';
+import type { ComponentOverride, ScopeMetrics } from '../../hooks/useSimulation';
+import type { DrawerComponentItem } from '../ComponentDrawer';
+import { BB_VIEWBOX } from './breadboardGeometry';
+import { BreadboardStage } from './BreadboardStage';
+import { getBreadboardLayout, getSchematicLayout } from './circuitLayouts';
+import { ComponentQuickEdit } from './ComponentQuickEdit';
+import { ProbeOverlay } from './ProbeOverlay';
+import { SchematicStage } from './SchematicStage';
+import type { CurrentFlowMode } from './useCurrentFlowAnimation';
+import { getNodeTelemetry } from './utils';
+
+export interface Stage2DProps {
+  mode: 'breadboard' | 'hybrid' | 'schematic';
+  preset: LabPreset;
+  displayCircuit: Circuit;
+  componentOverrides: Record<string, ComponentOverride>;
+  onUpdateComponentOverride: (componentId: string, patch: ComponentOverride) => void;
+  onResetComponentOverride: (componentId: string) => void;
+  result: SimulationResult;
+  latestResultRef: RefObject<SimulationResult | null>;
+  metrics: ScopeMetrics;
+  isRunning: boolean;
+  faultInjection: boolean;
+  ch1Probe: ScopeProbeDef;
+  ch2Probe: ScopeProbeDef;
+  onAssignProbe: (channel: 'ch1' | 'ch2', probe: ScopeProbeDef) => void;
+  onResetProbes: () => void;
+  selectedDrawerItem: DrawerComponentItem | null;
+}
+
+export function Stage2D({
+  mode,
+  preset,
+  displayCircuit,
+  componentOverrides,
+  onUpdateComponentOverride,
+  onResetComponentOverride,
+  result,
+  latestResultRef,
+  metrics,
+  isRunning,
+  faultInjection,
+  ch1Probe,
+  ch2Probe,
+  onAssignProbe,
+  onResetProbes,
+  selectedDrawerItem,
+}: Stage2DProps) {
+  // Store probed node & selected component per preset (resets automatically on preset switch without useEffect!)
+  const [probedState, setProbedState] = useState<{ presetId: string; nodeId: string | null }>({
+    presetId: preset.id,
+    nodeId: preset.ch2Probe.posNode,
+  });
+  const [selectedCompState, setSelectedCompState] = useState<{
+    presetId: string;
+    componentId: string | null;
+  }>({
+    presetId: preset.id,
+    componentId: null,
+  });
+  const [flowMode, setFlowMode] = useState<CurrentFlowMode>('conventional');
+
+  const probedNodeId =
+    probedState.presetId === preset.id ? probedState.nodeId : preset.ch2Probe.posNode;
+  const selectedComponentId =
+    selectedCompState.presetId === preset.id ? selectedCompState.componentId : null;
+
+  const bbLayout = useMemo(() => getBreadboardLayout(preset.id), [preset.id]);
+  const schLayout = useMemo(() => getSchematicLayout(preset.id), [preset.id]);
+
+  const activeNodeAnchorNorm = useMemo(() => {
+    if (!probedNodeId) return null;
+    if (mode === 'schematic') {
+      const anchor = schLayout.nodes.find((n) => n.nodeId === probedNodeId);
+      if (!anchor) return null;
+      return {
+        x: anchor.pos.x / schLayout.viewBox.width,
+        y: anchor.pos.y / schLayout.viewBox.height,
+      };
+    }
+    const anchor = bbLayout.nodes.find((n) => n.nodeId === probedNodeId);
+    if (!anchor) return null;
+    return {
+      x: anchor.pos.x / BB_VIEWBOX.width,
+      y: anchor.pos.y / BB_VIEWBOX.height,
+    };
+  }, [bbLayout, mode, probedNodeId, schLayout]);
+
+  const activeCompAnchorNorm = useMemo(() => {
+    if (!selectedComponentId) return null;
+    if (mode === 'schematic') {
+      const placement = schLayout.components.find((c) => c.componentId === selectedComponentId);
+      if (!placement) return null;
+      return {
+        x: placement.center.x / schLayout.viewBox.width,
+        y: placement.center.y / schLayout.viewBox.height,
+      };
+    }
+    const placement = bbLayout.components.find((c) => c.componentId === selectedComponentId);
+    if (!placement) return null;
+    return {
+      x: placement.center.x / BB_VIEWBOX.width,
+      y: placement.center.y / BB_VIEWBOX.height,
+    };
+  }, [bbLayout, mode, schLayout, selectedComponentId]);
+
+  const probedTelemetry = useMemo(() => {
+    if (!probedNodeId) return null;
+    return getNodeTelemetry(probedNodeId, result, displayCircuit, metrics, ch1Probe, ch2Probe);
+  }, [ch1Probe, ch2Probe, displayCircuit, metrics, probedNodeId, result]);
+
+  const selectedComponent = useMemo(() => {
+    if (!selectedComponentId) return null;
+    return displayCircuit.components.find((c) => c.id === selectedComponentId) ?? null;
+  }, [displayCircuit.components, selectedComponentId]);
+
+  const handleSelectNode = (nodeId: string) => {
+    setProbedState({ presetId: preset.id, nodeId });
+    setSelectedCompState({ presetId: preset.id, componentId: null });
+  };
+
+  const handleSelectComponent = (componentId: string) => {
+    setSelectedCompState({ presetId: preset.id, componentId });
+  };
+
+  const handleClearSelection = () => {
+    setSelectedCompState({ presetId: preset.id, componentId: null });
+  };
+
+  const showFlowToggle = mode === 'hybrid' || mode === 'schematic';
+
+  return (
+    <main className="flex-1 min-w-0 min-h-0 relative vb-stage-grid overflow-hidden flex items-center justify-center p-2 sm:p-3">
+      {/* Subtle Top-Left Live Status Overlay Pill */}
+      <div className="absolute top-2.5 left-3 z-20 flex items-center gap-2 pointer-events-none">
+        <div className="px-2.5 py-1 rounded-md bg-[#121820]/85 backdrop-blur-sm border border-slate-700/70 text-[10px] vb-mono text-slate-300 flex items-center gap-2 shadow-md">
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              result.converged
+                ? 'bg-emerald-400 shadow-[0_0_6px_#34d399]'
+                : 'bg-red-400 shadow-[0_0_6px_#f87171]'
+            }`}
+          />
+          <span className="font-semibold text-slate-200 uppercase tracking-wider">
+            {mode === 'hybrid'
+              ? 'HYBRID X-RAY'
+              : mode === 'schematic'
+                ? 'SCHEMATIC'
+                : 'BREADBOARD'}
+          </span>
+          <span className="text-slate-600">|</span>
+          <span className="text-slate-400">{preset.code}</span>
+        </div>
+
+        {faultInjection && (
+          <div className="px-2 py-1 rounded-md bg-red-950/90 border border-red-500/60 text-[10px] font-bold vb-mono text-red-200 flex items-center gap-1 shadow-md animate-pulse">
+            <AlertTriangle size={11} className="text-red-400" />
+            <span>FAULT INJECTED</span>
+          </div>
+        )}
+
+        {selectedDrawerItem && (
+          <div className="px-2.5 py-1 rounded-md bg-cyan-950/80 border border-cyan-400/40 text-[10px] text-cyan-200 flex items-center gap-1.5 shadow-md">
+            <Sparkles size={11} className="text-cyan-300" />
+            <span>
+              {selectedDrawerItem.name} ({selectedDrawerItem.spec})
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Top-Right Subtle Conventional / Electron Flow Toggle Pill (Hybrid & Schematic) */}
+      {showFlowToggle && (
+        <div className="absolute top-2.5 right-3 z-20 flex items-center gap-1.5">
+          <div
+            className="flex items-center rounded-md bg-[#11171f]/90 backdrop-blur-sm border border-slate-700/80 p-0.5 shadow-md"
+            role="group"
+            aria-label="Current flow direction mode"
+          >
+            <span className="px-1.5 text-[9.5px] vb-mono text-slate-400 flex items-center gap-1">
+              <Zap size={10} className={flowMode === 'conventional' ? 'text-yellow-400' : 'text-cyan-400'} />
+              Flow:
+            </span>
+            <button
+              type="button"
+              onClick={() => setFlowMode('conventional')}
+              className={`px-2 py-0.5 rounded text-[10px] font-semibold vb-mono transition-all cursor-pointer ${
+                flowMode === 'conventional'
+                  ? 'bg-yellow-500/20 text-yellow-200 border border-yellow-400/50'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              Conventional (+)
+            </button>
+            <button
+              type="button"
+              onClick={() => setFlowMode('electron')}
+              className={`px-2 py-0.5 rounded text-[10px] font-semibold vb-mono transition-all cursor-pointer ${
+                flowMode === 'electron'
+                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/50'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              Electron (e⁻)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Responsive Stage Canvas Frame */}
+      <div className="relative w-full h-full flex items-center justify-center">
+        {mode === 'schematic' ? (
+          <SchematicStage
+            presetId={preset.id}
+            displayCircuit={displayCircuit}
+            componentOverrides={componentOverrides}
+            result={result}
+            latestResultRef={latestResultRef}
+            isRunning={isRunning}
+            flowMode={flowMode}
+            probedNodeId={probedNodeId}
+            selectedComponentId={selectedComponentId}
+            ch1Probe={ch1Probe}
+            ch2Probe={ch2Probe}
+            onSelectNode={handleSelectNode}
+            onSelectComponent={handleSelectComponent}
+            onClearSelection={handleClearSelection}
+          />
+        ) : (
+          <BreadboardStage
+            presetId={preset.id}
+            mode={mode}
+            displayCircuit={displayCircuit}
+            componentOverrides={componentOverrides}
+            result={result}
+            latestResultRef={latestResultRef}
+            isRunning={isRunning}
+            flowMode={flowMode}
+            probedNodeId={probedNodeId}
+            selectedComponentId={selectedComponentId}
+            ch1Probe={ch1Probe}
+            ch2Probe={ch2Probe}
+            onSelectNode={handleSelectNode}
+            onSelectComponent={handleSelectComponent}
+            onClearSelection={handleClearSelection}
+          />
+        )}
+
+        {/* Floating Dark-Glass PROBE NODE Readout Card */}
+        {probedTelemetry && activeNodeAnchorNorm && (
+          <ProbeOverlay
+            telemetry={probedTelemetry}
+            anchorNorm={activeNodeAnchorNorm}
+            ch1Probe={ch1Probe}
+            ch2Probe={ch2Probe}
+            onAssignCh1={() =>
+              onAssignProbe('ch1', {
+                label: probedTelemetry.label,
+                posNode: probedTelemetry.nodeId,
+              })
+            }
+            onAssignCh2={() =>
+              onAssignProbe('ch2', {
+                label: probedTelemetry.label,
+                posNode: probedTelemetry.nodeId,
+              })
+            }
+            onResetProbes={onResetProbes}
+            onClose={() => setProbedState({ presetId: preset.id, nodeId: null })}
+          />
+        )}
+
+        {/* Floating Component Quick-Edit Pill */}
+        {selectedComponent && activeCompAnchorNorm && (
+          <ComponentQuickEdit
+            component={selectedComponent}
+            readout={result.components[selectedComponent.id]}
+            override={componentOverrides[selectedComponent.id]}
+            anchorNorm={activeCompAnchorNorm}
+            onUpdate={(patch) => onUpdateComponentOverride(selectedComponent.id, patch)}
+            onReset={() => onResetComponentOverride(selectedComponent.id)}
+            onClose={handleClearSelection}
+          />
+        )}
+      </div>
+
+      {/* Bottom-Left Subtle Interactive Hint & Schematic Voltage Legend */}
+      <div className="absolute bottom-2 left-3 z-10 flex items-center gap-3 pointer-events-none text-[10px] text-slate-400/90">
+        <span className="px-2 py-0.5 rounded bg-[#0f151d]/80 border border-slate-800/80">
+          Click any <strong className="text-slate-200">node</strong> to probe · Click any{' '}
+          <strong className="text-slate-200">component</strong> to tune live
+        </span>
+        {mode === 'schematic' && (
+          <span className="hidden md:flex items-center gap-2 px-2 py-0.5 rounded bg-[#0f151d]/80 border border-slate-800/80 vb-mono">
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-amber-500" /> +V
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-slate-400" /> 0V
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-sky-400" /> −V
+            </span>
+          </span>
+        )}
+      </div>
+    </main>
+  );
+}

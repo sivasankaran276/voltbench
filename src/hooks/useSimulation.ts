@@ -18,9 +18,17 @@ import type {
   BenchPsuSettings,
   FunctionGenSettings,
   LabPreset,
+  ScopeProbeDef,
 } from '../data/starterCircuits';
 
 export type ViewMode = '3d' | 'breadboard' | 'hybrid' | 'schematic';
+
+export interface ComponentOverride {
+  resistance?: number;
+  capacitance?: number;
+  /** For toggleable components such as smoothing capacitors (default true). */
+  enabled?: boolean;
+}
 
 export const DSO_BUFFER_CAPACITY = 2048;
 
@@ -60,6 +68,58 @@ interface SerializedLabState {
   funcGen?: Partial<FunctionGenSettings>;
   faultInjection?: boolean;
   viewMode?: ViewMode;
+}
+
+function formatResistanceShort(ohms: number): string {
+  if (ohms >= 1e6) return `${Number((ohms / 1e6).toFixed(2))}MΩ`;
+  if (ohms >= 1e3) return `${Number((ohms / 1e3).toFixed(2))}kΩ`;
+  return `${Number(ohms.toFixed(ohms < 10 ? 1 : 0))}Ω`;
+}
+
+function formatCapacitanceShort(farads: number): string {
+  if (farads >= 1e-3) return `${Number((farads * 1e3).toFixed(1))}mF`;
+  if (farads >= 1e-6) return `${Number((farads * 1e6).toFixed(1))}µF`;
+  if (farads >= 1e-9) return `${Number((farads * 1e9).toFixed(1))}nF`;
+  return `${Number((farads * 1e12).toFixed(0))}pF`;
+}
+
+function applyComponentOverrides(
+  base: Circuit,
+  overrides: Record<string, ComponentOverride>,
+  includeDisabled: boolean,
+): Circuit {
+  const keys = Object.keys(overrides);
+  if (keys.length === 0) return base;
+
+  const components = base.components
+    .filter((comp) => {
+      if (includeDisabled) return true;
+      const ov = overrides[comp.id];
+      return ov?.enabled !== false;
+    })
+    .map((comp) => {
+      const ov = overrides[comp.id];
+      if (!ov) return comp;
+      if (comp.type === 'resistor' && ov.resistance !== undefined) {
+        const resistance = Math.max(1, ov.resistance);
+        return {
+          ...comp,
+          resistance,
+          label: `${comp.id} (${formatResistanceShort(resistance)})`,
+        };
+      }
+      if (comp.type === 'capacitor' && ov.capacitance !== undefined) {
+        const capacitance = Math.max(1e-9, ov.capacitance);
+        return {
+          ...comp,
+          capacitance,
+          label: `${comp.id} (${formatCapacitanceShort(capacitance)})`,
+        };
+      }
+      return comp;
+    });
+
+  return { ...base, components };
 }
 
 function createRingBuffer(capacity: number): DsoRingBuffer {
@@ -363,11 +423,29 @@ export function useSimulation() {
   const [timePerDiv, setTimePerDiv] = useState<number>(initialPreset.defaultTimePerDiv);
   const [verticalPosition, setVerticalPosition] = useState<number>(0);
 
+  const [componentOverrides, setComponentOverrides] = useState<Record<string, ComponentOverride>>(
+    {},
+  );
+  const [ch1Probe, setCh1Probe] = useState<ScopeProbeDef>(initialPreset.ch1Probe);
+  const [ch2Probe, setCh2Probe] = useState<ScopeProbeDef>(initialPreset.ch2Probe);
+
   const activePreset = useMemo(() => getPresetById(presetId), [presetId]);
 
-  const activeCircuit = useMemo(
+  const rawPresetCircuit = useMemo(
     () => activePreset.buildCircuit(psu, funcGen, faultInjection),
     [activePreset, psu, funcGen, faultInjection],
+  );
+
+  /** Full display circuit (with live values, keeping disabled caps visible for toggling back on). */
+  const displayCircuit = useMemo(
+    () => applyComponentOverrides(rawPresetCircuit, componentOverrides, true),
+    [rawPresetCircuit, componentOverrides],
+  );
+
+  /** Active electrical circuit passed into the MNA solver (omits disabled/open components). */
+  const activeCircuit = useMemo(
+    () => applyComponentOverrides(rawPresetCircuit, componentOverrides, false),
+    [rawPresetCircuit, componentOverrides],
   );
 
   // Pure one-time initial warmup (no ref reads/writes during render)
@@ -392,6 +470,9 @@ export function useSimulation() {
   const funcGenRef = useRef<FunctionGenSettings>(funcGen);
   const speedRef = useRef<number>(speed);
   const voltsPerDivRef = useRef<number>(voltsPerDiv);
+  const overridesRef = useRef<Record<string, ComponentOverride>>(componentOverrides);
+  const ch1ProbeRef = useRef<ScopeProbeDef>(ch1Probe);
+  const ch2ProbeRef = useRef<ScopeProbeDef>(ch2Probe);
 
   const simStateRef = useRef<SimulationState>(initialWarmup.state);
   const dsoBufferRef = useRef<DsoRingBuffer>(initialWarmup.buffer);
@@ -407,11 +488,23 @@ export function useSimulation() {
     funcGenRef.current = funcGen;
     speedRef.current = speed;
     voltsPerDivRef.current = voltsPerDiv;
-  }, [activeCircuit, activePreset, psu, funcGen, speed, voltsPerDiv]);
+    overridesRef.current = componentOverrides;
+    ch1ProbeRef.current = ch1Probe;
+    ch2ProbeRef.current = ch2Probe;
+  }, [
+    activeCircuit,
+    activePreset,
+    psu,
+    funcGen,
+    speed,
+    voltsPerDiv,
+    componentOverrides,
+    ch1Probe,
+    ch2Probe,
+  ]);
 
   // Execute one transient step with optional Bench PSU constant-current (CC) limiting
   const executeSingleStep = useCallback((dt: number): SimulationResult => {
-    const preset = presetRef.current;
     const res = stepCircuitWithPsuLimit(
       circuitRef.current,
       simStateRef.current,
@@ -422,8 +515,10 @@ export function useSimulation() {
     simStateRef.current = res.state;
     latestResultRef.current = res;
 
-    const v1 = sampleProbe(res.nodeVoltages, preset.ch1Probe.posNode, preset.ch1Probe.negNode);
-    const v2 = sampleProbe(res.nodeVoltages, preset.ch2Probe.posNode, preset.ch2Probe.negNode);
+    const p1 = ch1ProbeRef.current;
+    const p2 = ch2ProbeRef.current;
+    const v1 = sampleProbe(res.nodeVoltages, p1.posNode, p1.negNode);
+    const v2 = sampleProbe(res.nodeVoltages, p2.posNode, p2.negNode);
     pushSample(dsoBufferRef.current, res.time, v1, v2, dt);
 
     return res;
@@ -455,6 +550,8 @@ export function useSimulation() {
       psuRef.current = currentPsu;
       funcGenRef.current = currentFg;
       voltsPerDivRef.current = currentVoltsPerDiv;
+      ch1ProbeRef.current = preset.ch1Probe;
+      ch2ProbeRef.current = preset.ch2Probe;
 
       simStateRef.current = createInitialState(circuit);
       clearRingBuffer(dsoBufferRef.current);
@@ -551,6 +648,10 @@ export function useSimulation() {
       setPsuState(nextPreset.defaultPsu);
       setFuncGenState(nextPreset.defaultFuncGen);
       setFaultInjection(false);
+      setComponentOverrides({});
+      overridesRef.current = {};
+      setCh1Probe(nextPreset.ch1Probe);
+      setCh2Probe(nextPreset.ch2Probe);
       setVoltsPerDiv(nextPreset.defaultVoltsPerDiv);
       setTimePerDiv(nextPreset.defaultTimePerDiv);
       setVerticalPosition(0);
@@ -593,7 +694,8 @@ export function useSimulation() {
     (patch: Partial<BenchPsuSettings>) => {
       setPsuState((prev) => {
         const next = { ...prev, ...patch };
-        const nextCircuit = activePreset.buildCircuit(next, funcGenRef.current, faultInjection);
+        const base = activePreset.buildCircuit(next, funcGenRef.current, faultInjection);
+        const nextCircuit = applyComponentOverrides(base, overridesRef.current, false);
         refreshIfPaused(nextCircuit, activePreset, next, funcGenRef.current);
         return next;
       });
@@ -605,9 +707,8 @@ export function useSimulation() {
     (patch: Partial<FunctionGenSettings>) => {
       setFuncGenState((prev) => {
         const next = { ...prev, ...patch };
-        // Auto-adjust timebase smoothly if frequency changes across orders of magnitude? Keep user knob authoritative,
-        // just update circuit immediately.
-        const nextCircuit = activePreset.buildCircuit(psuRef.current, next, faultInjection);
+        const base = activePreset.buildCircuit(psuRef.current, next, faultInjection);
+        const nextCircuit = applyComponentOverrides(base, overridesRef.current, false);
         refreshIfPaused(nextCircuit, activePreset, psuRef.current, next);
         return next;
       });
@@ -618,11 +719,81 @@ export function useSimulation() {
   const toggleFaultInjection = useCallback(
     (nextFault: boolean) => {
       setFaultInjection(nextFault);
+      // Clear overrides so the faulted component value takes immediate effect
+      setComponentOverrides({});
+      overridesRef.current = {};
       const nextCircuit = activePreset.buildCircuit(psuRef.current, funcGenRef.current, nextFault);
       refreshIfPaused(nextCircuit, activePreset, psuRef.current, funcGenRef.current);
     },
     [activePreset, refreshIfPaused],
   );
+
+  const updateComponentOverride = useCallback(
+    (componentId: string, patch: ComponentOverride) => {
+      setComponentOverrides((prev) => {
+        const next: Record<string, ComponentOverride> = {
+          ...prev,
+          [componentId]: {
+            ...prev[componentId],
+            ...patch,
+          },
+        };
+        overridesRef.current = next;
+        const base = activePreset.buildCircuit(
+          psuRef.current,
+          funcGenRef.current,
+          faultInjection,
+        );
+        const nextCircuit = applyComponentOverrides(base, next, false);
+        refreshIfPaused(nextCircuit, activePreset, psuRef.current, funcGenRef.current);
+        return next;
+      });
+    },
+    [activePreset, faultInjection, refreshIfPaused],
+  );
+
+  const resetComponentOverride = useCallback(
+    (componentId: string) => {
+      setComponentOverrides((prev) => {
+        if (!(componentId in prev)) return prev;
+        const next = { ...prev };
+        delete next[componentId];
+        overridesRef.current = next;
+        const base = activePreset.buildCircuit(
+          psuRef.current,
+          funcGenRef.current,
+          faultInjection,
+        );
+        const nextCircuit = applyComponentOverrides(base, next, false);
+        refreshIfPaused(nextCircuit, activePreset, psuRef.current, funcGenRef.current);
+        return next;
+      });
+    },
+    [activePreset, faultInjection, refreshIfPaused],
+  );
+
+  const assignProbe = useCallback(
+    (channel: 'ch1' | 'ch2', probe: ScopeProbeDef) => {
+      if (channel === 'ch1') {
+        setCh1Probe(probe);
+        ch1ProbeRef.current = probe;
+      } else {
+        setCh2Probe(probe);
+        ch2ProbeRef.current = probe;
+      }
+      if (!isRunning && latestResultRef.current) {
+        setSnapshot(buildSnapshotFromResult(latestResultRef.current));
+      }
+    },
+    [buildSnapshotFromResult, isRunning],
+  );
+
+  const resetProbes = useCallback(() => {
+    setCh1Probe(activePreset.ch1Probe);
+    setCh2Probe(activePreset.ch2Probe);
+    ch1ProbeRef.current = activePreset.ch1Probe;
+    ch2ProbeRef.current = activePreset.ch2Probe;
+  }, [activePreset]);
 
   const setWaveform = useCallback(
     (waveform: AcWaveform) => {
@@ -656,6 +827,14 @@ export function useSimulation() {
     presets: STARTER_LAB_PRESETS,
     activePreset,
     activeCircuit,
+    displayCircuit,
+    componentOverrides,
+    updateComponentOverride,
+    resetComponentOverride,
+    ch1Probe,
+    ch2Probe,
+    assignProbe,
+    resetProbes,
     viewMode,
     setViewMode,
     isRunning,
@@ -677,6 +856,7 @@ export function useSimulation() {
     verticalPosition,
     setVerticalPosition,
     dsoBufferRef,
+    latestResultRef,
     snapshot,
     selectPreset,
     shareLabLink,

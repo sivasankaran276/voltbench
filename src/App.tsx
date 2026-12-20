@@ -4,6 +4,7 @@ import type { DrawerComponentItem } from './components/ComponentDrawer';
 import { ExplainerPanel } from './components/ExplainerPanel';
 import { LabManualDrawer } from './components/LabManualDrawer';
 import { Oscilloscope } from './components/Oscilloscope';
+import { Stage2D } from './components/Stage2D';
 import { StagePlaceholder } from './components/StagePlaceholder';
 import { TopCommandBar } from './components/TopCommandBar';
 import { useSimulation } from './hooks/useSimulation';
@@ -53,15 +54,36 @@ export function App() {
 
         {/* Right Side: Zone 3 (Center Stage) + Zone 4 (Bottom Instrumentation Dock) */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-          {/* Zone 3: Center Stage Placeholder */}
-          <StagePlaceholder
-            viewMode={sim.viewMode}
-            preset={sim.activePreset}
-            result={sim.snapshot.result}
-            metrics={sim.snapshot.metrics}
-            faultInjection={sim.faultInjection}
-            selectedDrawerItem={selectedDrawerItem}
-          />
+          {/* Zone 3: Center Interactive Stage (2D Breadboard / Hybrid / Schematic or 3D Bench Placeholder) */}
+          {sim.viewMode === '3d' ? (
+            <StagePlaceholder
+              viewMode={sim.viewMode}
+              preset={sim.activePreset}
+              result={sim.snapshot.result}
+              metrics={sim.snapshot.metrics}
+              faultInjection={sim.faultInjection}
+              selectedDrawerItem={selectedDrawerItem}
+            />
+          ) : (
+            <Stage2D
+              mode={sim.viewMode}
+              preset={sim.activePreset}
+              displayCircuit={sim.displayCircuit}
+              componentOverrides={sim.componentOverrides}
+              onUpdateComponentOverride={sim.updateComponentOverride}
+              onResetComponentOverride={sim.resetComponentOverride}
+              result={sim.snapshot.result}
+              latestResultRef={sim.latestResultRef}
+              metrics={sim.snapshot.metrics}
+              isRunning={sim.isRunning}
+              faultInjection={sim.faultInjection}
+              ch1Probe={sim.ch1Probe}
+              ch2Probe={sim.ch2Probe}
+              onAssignProbe={sim.assignProbe}
+              onResetProbes={sim.resetProbes}
+              selectedDrawerItem={selectedDrawerItem}
+            />
+          )}
 
           {/* Zone 4: Bottom Instrumentation Dock (220px) */}
           <footer className="h-[220px] shrink-0 border-t border-black/70 bg-[#12171e]/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-2.5 flex gap-2.5 overflow-hidden">
@@ -70,8 +92,8 @@ export function App() {
               <Oscilloscope
                 dsoBufferRef={sim.dsoBufferRef}
                 metrics={sim.snapshot.metrics}
-                ch1Label={sim.activePreset.ch1Probe.label}
-                ch2Label={sim.activePreset.ch2Probe.label}
+                ch1Label={sim.ch1Probe.label}
+                ch2Label={sim.ch2Probe.label}
                 voltsPerDiv={sim.voltsPerDiv}
                 onChangeVoltsPerDiv={sim.setVoltsPerDiv}
                 timePerDiv={sim.timePerDiv}
