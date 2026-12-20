@@ -1453,6 +1453,473 @@ function TactileDip8Ic({
   );
 }
 
+/** Tactile Breadboard SPST Toggle Switch (Lab 07 Coil Switch). */
+function TactileSwitch({
+  placement,
+  comp,
+  selected,
+  hybrid,
+  onSelect,
+}: {
+  placement: BreadboardComponentPlacement;
+  comp: Extract<CircuitComponent, { type: 'switch' }>;
+  selected: boolean;
+  hybrid: boolean;
+  onSelect: () => void;
+}) {
+  const { p1, p2, center } = placement;
+  const closed = comp.closed;
+  const w = Math.max(Math.abs(p2.x - p1.x) + 12, 54);
+  const h = 32;
+
+  return (
+    <g
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
+      className="cursor-pointer"
+    >
+      {selected && (
+        <rect
+          x={center.x - w / 2 - 6}
+          y={center.y - h / 2 - 6}
+          width={w + 12}
+          height={h + 12}
+          rx="8"
+          fill="rgba(34, 211, 238, 0.12)"
+          stroke="#22d3ee"
+          strokeWidth="1.6"
+          strokeDasharray="4 3"
+        />
+      )}
+      <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke="#94a3b8" strokeWidth="3" />
+      <rect
+        x={center.x - w / 2}
+        y={center.y - h / 2}
+        width={w}
+        height={h}
+        rx="6"
+        fill="#1e293b"
+        stroke={closed ? '#10b981' : '#64748b'}
+        strokeWidth="1.5"
+        filter="url(#bb-body-shadow)"
+      />
+      {/* Slide toggle track */}
+      <rect
+        x={center.x - 18}
+        y={center.y - 7}
+        width="36"
+        height="14"
+        rx="7"
+        fill="#0f172a"
+        stroke="#475569"
+        strokeWidth="1"
+      />
+      {/* Illuminated slide knob */}
+      <circle
+        cx={closed ? center.x + 10 : center.x - 10}
+        cy={center.y}
+        r="5.5"
+        fill={closed ? '#39ff9c' : '#94a3b8'}
+      />
+      {hybrid && (
+        <g pointerEvents="none" filter="url(#bb-xray-glow)">
+          <line
+            x1={p1.x}
+            y1={center.y}
+            x2={center.x - 10}
+            y2={center.y}
+            stroke="#facc15"
+            strokeWidth="2"
+          />
+          <line
+            x1={center.x - 10}
+            y1={center.y}
+            x2={center.x + 10}
+            y2={closed ? center.y : center.y - 10}
+            stroke={closed ? '#39ff9c' : '#f59e0b'}
+            strokeWidth="2.4"
+          />
+          <line
+            x1={center.x + 10}
+            y1={center.y}
+            x2={p2.x}
+            y2={center.y}
+            stroke="#facc15"
+            strokeWidth="2"
+          />
+        </g>
+      )}
+      <text
+        x={center.x + (placement.labelOffset?.x ?? 0)}
+        y={center.y + (placement.labelOffset?.y ?? -26)}
+        textAnchor="middle"
+        fontFamily="ui-monospace, Consolas, monospace"
+        fontSize="10.5"
+        fontWeight="700"
+        fill={closed ? '#065f46' : '#334155'}
+        stroke="#f8fafc"
+        strokeWidth="3"
+        paintOrder="stroke"
+        pointerEvents="none"
+      >
+        {comp.id} · {closed ? 'CLOSED' : 'OPEN'}
+      </text>
+    </g>
+  );
+}
+
+/** Tactile Breadboard E-I Core Transformer Module (Lab 06). */
+function TactileTransformer({
+  placement,
+  comp,
+  readout,
+  selected,
+  hybrid,
+  onSelect,
+}: {
+  placement: BreadboardComponentPlacement;
+  comp: Extract<CircuitComponent, { type: 'transformer' }>;
+  readout?: ComponentReadout;
+  selected: boolean;
+  hybrid: boolean;
+  onSelect: () => void;
+}) {
+  const { center } = placement;
+  const w = 128;
+  const h = 84;
+  const vp = readout?.primaryVoltage ?? 0;
+  const vs = readout?.secondaryVoltage ?? 0;
+  const fluxGlow = Math.min(Math.abs(vp) / 8, 1);
+
+  return (
+    <g
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
+      className="cursor-pointer"
+    >
+      {selected && (
+        <rect
+          x={center.x - w / 2 - 7}
+          y={center.y - h / 2 - 7}
+          width={w + 14}
+          height={h + 14}
+          rx="10"
+          fill="rgba(34, 211, 238, 0.12)"
+          stroke="#22d3ee"
+          strokeWidth="1.6"
+          strokeDasharray="4 3"
+        />
+      )}
+      {/* Laminated Steel E-I Core Frame */}
+      <rect
+        x={center.x - w / 2}
+        y={center.y - h / 2}
+        width={w}
+        height={h}
+        rx="6"
+        fill="#334155"
+        stroke="#94a3b8"
+        strokeWidth="1.5"
+        filter="url(#bb-body-shadow)"
+      />
+      {/* Core laminations texture */}
+      {[-30, -18, -6, 6, 18, 30].map((dy) => (
+        <line
+          key={dy}
+          x1={center.x - w / 2 + 4}
+          y1={center.y + dy}
+          x2={center.x + w / 2 - 4}
+          y2={center.y + dy}
+          stroke="#475569"
+          strokeWidth="1"
+          opacity="0.7"
+        />
+      ))}
+      {/* Primary Copper Bobbin (Left) */}
+      <rect
+        x={center.x - 46}
+        y={center.y - 30}
+        width="32"
+        height="60"
+        rx="4"
+        fill="#b45309"
+        stroke="#f59e0b"
+        strokeWidth={1 + fluxGlow * 0.8}
+      />
+      {/* Secondary Copper Bobbin (Right) */}
+      <rect
+        x={center.x + 14}
+        y={center.y - 30}
+        width="32"
+        height="60"
+        rx="4"
+        fill="#9a3412"
+        stroke="#38bdf8"
+        strokeWidth={1 + fluxGlow * 0.8}
+      />
+      {/* Central magnetic iron core bar */}
+      <rect
+        x={center.x - 6}
+        y={center.y - 34}
+        width="12"
+        height="68"
+        rx="2"
+        fill="#64748b"
+        stroke={vp >= 0 ? '#38bdf8' : '#f59e0b'}
+        strokeWidth="1.2"
+        opacity={0.7 + fluxGlow * 0.3}
+      />
+      {hybrid && (
+        <g pointerEvents="none" filter="url(#bb-xray-glow)">
+          <line x1={center.x - 4} y1={center.y - 26} x2={center.x - 4} y2={center.y + 26} stroke="#38bdf8" strokeWidth="2.2" />
+          <line x1={center.x + 4} y1={center.y - 26} x2={center.x + 4} y2={center.y + 26} stroke="#38bdf8" strokeWidth="2.2" />
+        </g>
+      )}
+      <text
+        x={center.x}
+        y={center.y + (placement.labelOffset?.y ?? -54)}
+        textAnchor="middle"
+        fontFamily="ui-monospace, Consolas, monospace"
+        fontSize="11"
+        fontWeight="700"
+        fill="#1e293b"
+        stroke="#f8fafc"
+        strokeWidth="3"
+        paintOrder="stroke"
+        pointerEvents="none"
+      >
+        {comp.id} · n={comp.turnsRatio.toFixed(2)} ({vp.toFixed(1)}V→{vs.toFixed(1)}V)
+      </text>
+    </g>
+  );
+}
+
+/** Tactile Breadboard SPDT Relay Cube with live armature indicator (Lab 07). */
+function TactileRelay({
+  placement,
+  comp,
+  readout,
+  selected,
+  hybrid,
+  onSelect,
+}: {
+  placement: BreadboardComponentPlacement;
+  comp: Extract<CircuitComponent, { type: 'relay' }>;
+  readout?: ComponentReadout;
+  selected: boolean;
+  hybrid: boolean;
+  onSelect: () => void;
+}) {
+  const { center } = placement;
+  const w = 108;
+  const h = 64;
+  const energized = readout?.energized === true;
+  const contact = readout?.activeContact ?? (energized ? 'NO' : 'NC');
+
+  return (
+    <g
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
+      className="cursor-pointer"
+    >
+      {selected && (
+        <rect
+          x={center.x - w / 2 - 7}
+          y={center.y - h / 2 - 7}
+          width={w + 14}
+          height={h + 14}
+          rx="10"
+          fill="rgba(34, 211, 238, 0.12)"
+          stroke="#22d3ee"
+          strokeWidth="1.6"
+          strokeDasharray="4 3"
+        />
+      )}
+      {/* Translucent blue relay housing */}
+      <rect
+        x={center.x - w / 2}
+        y={center.y - h / 2}
+        width={w}
+        height={h}
+        rx="7"
+        fill="#0c4a6e"
+        fillOpacity={hybrid ? 0.58 : 0.9}
+        stroke={energized ? '#39ff9c' : '#38bdf8'}
+        strokeWidth={energized ? 1.8 : 1.2}
+        filter="url(#bb-body-shadow)"
+      />
+      {/* Copper coil visible inside */}
+      <rect
+        x={center.x - 42}
+        y={center.y - 18}
+        width="30"
+        height="36"
+        rx="4"
+        fill={energized ? '#ea580c' : '#9a3412'}
+        stroke="#fb923c"
+        strokeWidth="1"
+      />
+      {/* Armature contact blade snapping NC (down) / NO (up) */}
+      <circle cx={center.x + 2} cy={center.y} r="3.5" fill="#e2e8f0" />
+      <line
+        x1={center.x + 2}
+        y1={center.y}
+        x2={center.x + 36}
+        y2={energized ? center.y - 14 : center.y + 14}
+        stroke={energized ? '#39ff9c' : '#f59e0b'}
+        strokeWidth="3"
+        strokeLinecap="round"
+      />
+      <circle cx={center.x + 38} cy={center.y - 14} r="3.5" fill={energized ? '#39ff9c' : '#475569'} />
+      <circle cx={center.x + 38} cy={center.y + 14} r="3.5" fill={!energized ? '#f59e0b' : '#475569'} />
+      <text
+        x={center.x + 24}
+        y={center.y - 20}
+        fontFamily="ui-monospace, Consolas, monospace"
+        fontSize="7.5"
+        fontWeight="700"
+        fill="#a7f3d0"
+        pointerEvents="none"
+      >
+        NO
+      </text>
+      <text
+        x={center.x + 24}
+        y={center.y + 26}
+        fontFamily="ui-monospace, Consolas, monospace"
+        fontSize="7.5"
+        fontWeight="700"
+        fill="#fde68a"
+        pointerEvents="none"
+      >
+        NC
+      </text>
+      <text
+        x={center.x + (placement.labelOffset?.x ?? 0)}
+        y={center.y + (placement.labelOffset?.y ?? -42)}
+        textAnchor="middle"
+        fontFamily="ui-monospace, Consolas, monospace"
+        fontSize="10.5"
+        fontWeight="700"
+        fill={energized ? '#065f46' : '#1e293b'}
+        stroke="#f8fafc"
+        strokeWidth="3"
+        paintOrder="stroke"
+        pointerEvents="none"
+      >
+        {comp.id} · {energized ? 'ENERGIZED' : 'IDLE'} ({contact})
+      </text>
+    </g>
+  );
+}
+
+/** Tactile Breadboard Brushed DC Motor with spinning rotor vanes & live RPM/Back-EMF pill (Lab 07). */
+function TactileDcMotor({
+  placement,
+  comp,
+  readout,
+  selected,
+  onSelect,
+}: {
+  placement: BreadboardComponentPlacement;
+  comp: Extract<CircuitComponent, { type: 'dc_motor' }>;
+  readout?: ComponentReadout;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const { p1, p2, center } = placement;
+  const r = 34;
+  const angleDeg = (((readout?.angle ?? 0) * 180) / Math.PI) % 360;
+  const rpm = Math.round(readout?.rpm ?? 0);
+  const backEmf = readout?.backEmf ?? 0;
+  const spinning = Math.abs(rpm) > 15;
+
+  return (
+    <g
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
+      className="cursor-pointer"
+    >
+      {selected && (
+        <circle
+          cx={center.x}
+          cy={center.y}
+          r={r + 8}
+          fill="rgba(34, 211, 238, 0.12)"
+          stroke="#22d3ee"
+          strokeWidth="1.6"
+          strokeDasharray="4 3"
+        />
+      )}
+      <line x1={p1.x} y1={p1.y} x2={center.x} y2={center.y - r + 4} stroke="#ef4444" strokeWidth="3.2" />
+      <line x1={p2.x} y1={p2.y} x2={center.x} y2={center.y + r - 4} stroke="#334155" strokeWidth="3.2" />
+      {/* Brushed steel motor housing */}
+      <circle
+        cx={center.x}
+        cy={center.y}
+        r={r}
+        fill="#334155"
+        stroke={spinning ? '#38bdf8' : '#94a3b8'}
+        strokeWidth="2.2"
+        filter="url(#bb-body-shadow)"
+      />
+      <circle cx={center.x} cy={center.y} r={r - 7} fill="#1e293b" stroke="#64748b" strokeWidth="1" />
+      {/* Spinning rotor fan vanes driven by MNA angle */}
+      <g transform={`translate(${center.x}, ${center.y}) rotate(${angleDeg.toFixed(1)})`}>
+        <line x1="-22" y1="0" x2="22" y2="0" stroke={spinning ? '#38bdf8' : '#94a3b8'} strokeWidth="4" strokeLinecap="round" />
+        <line x1="0" y1="-22" x2="0" y2="22" stroke={spinning ? '#7dd3fc' : '#94a3b8'} strokeWidth="4" strokeLinecap="round" />
+        <circle r="7" fill="#cbd5e1" stroke="#334155" strokeWidth="1.2" />
+      </g>
+      <text
+        x={center.x + (placement.labelOffset?.x ?? 0)}
+        y={center.y + (placement.labelOffset?.y ?? -48)}
+        textAnchor="middle"
+        fontFamily="ui-monospace, Consolas, monospace"
+        fontSize="10.5"
+        fontWeight="700"
+        fill="#1e293b"
+        stroke="#f8fafc"
+        strokeWidth="3"
+        paintOrder="stroke"
+        pointerEvents="none"
+      >
+        {comp.id} · {rpm} RPM
+      </text>
+      <g transform={`translate(${center.x}, ${center.y + r + 16})`} pointerEvents="none">
+        <rect
+          x="-46"
+          y="-9"
+          width="92"
+          height="18"
+          rx="4"
+          fill="rgba(11, 20, 22, 0.92)"
+          stroke={spinning ? '#38bdf8' : '#475569'}
+          strokeWidth="1"
+        />
+        <text
+          x="0"
+          y="3"
+          textAnchor="middle"
+          fontFamily="ui-monospace, Consolas, monospace"
+          fontSize="8.8"
+          fontWeight="700"
+          fill={spinning ? '#38bdf8' : '#94a3b8'}
+        >
+          Eb: {backEmf.toFixed(2)} V
+        </text>
+      </g>
+    </g>
+  );
+}
+
 export function BreadboardStage({
   presetId,
   mode,
@@ -1730,6 +2197,60 @@ export function BreadboardStage({
                 readout={readout}
                 selected={selected}
                 hybrid={isHybrid}
+                onSelect={() => onSelectComponent(comp.id)}
+              />
+            );
+          }
+
+          if (placement.kind === 'switch' && comp.type === 'switch') {
+            return (
+              <TactileSwitch
+                key={comp.id}
+                placement={placement}
+                comp={comp}
+                selected={selected}
+                hybrid={isHybrid}
+                onSelect={() => onSelectComponent(comp.id)}
+              />
+            );
+          }
+
+          if (placement.kind === 'transformer' && comp.type === 'transformer') {
+            return (
+              <TactileTransformer
+                key={comp.id}
+                placement={placement}
+                comp={comp}
+                readout={readout}
+                selected={selected}
+                hybrid={isHybrid}
+                onSelect={() => onSelectComponent(comp.id)}
+              />
+            );
+          }
+
+          if (placement.kind === 'relay' && comp.type === 'relay') {
+            return (
+              <TactileRelay
+                key={comp.id}
+                placement={placement}
+                comp={comp}
+                readout={readout}
+                selected={selected}
+                hybrid={isHybrid}
+                onSelect={() => onSelectComponent(comp.id)}
+              />
+            );
+          }
+
+          if (placement.kind === 'dc_motor' && comp.type === 'dc_motor') {
+            return (
+              <TactileDcMotor
+                key={comp.id}
+                placement={placement}
+                comp={comp}
+                readout={readout}
+                selected={selected}
                 onSelect={() => onSelectComponent(comp.id)}
               />
             );

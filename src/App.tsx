@@ -2,7 +2,9 @@ import { Suspense, lazy, useState } from 'react';
 import { EquipmentRack } from './components/EquipmentRack';
 import type { DrawerComponentItem } from './components/ComponentDrawer';
 import { ExplainerPanel } from './components/ExplainerPanel';
+import { FaultQuizBanner } from './components/FaultQuizBanner';
 import { LabManualDrawer } from './components/LabManualDrawer';
+import { LabStageOverlayControls } from './components/LabStageOverlayControls';
 import { Oscilloscope } from './components/Oscilloscope';
 import { Stage2D } from './components/Stage2D';
 import { Stage3DErrorBoundary, Stage3DLoadingSkeleton } from './components/Stage3DBoundary';
@@ -58,6 +60,25 @@ export function App() {
 
         {/* Right Side: Zone 3 (Center Stage) + Zone 4 (Bottom Instrumentation Dock) */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+          {/* Interactive Fault Injection Quiz Banner (shown when Fault Injection is ON) */}
+          <FaultQuizBanner
+            quiz={sim.faultQuiz}
+            onStartDiagnose={sim.startDiagnosePick}
+            onCancelDiagnose={sim.cancelDiagnosePick}
+            onRevealAnswer={sim.revealFaultAnswer}
+            onNextRandomFault={sim.nextRandomFault}
+          />
+
+          {/* Lab-Specific Inline Controls (Lab 07 Relay Coil Switch / Lab 08 Temp Slider + 12-bit MCU ADC HUD) */}
+          <LabStageOverlayControls
+            preset={sim.activePreset}
+            displayCircuit={sim.displayCircuit}
+            result={sim.snapshot.result}
+            lab08TempC={sim.lab08TempC}
+            onChangeLab08TempC={sim.setLab08TempC}
+            onUpdateComponentOverride={sim.updateComponentOverride}
+          />
+
           {/* Zone 3: Center Interactive Stage (2D Breadboard / Hybrid / Schematic or Lazy 3D Bench) */}
           {sim.viewMode === '3d' ? (
             <Stage3DErrorBoundary onSwitchTo2D={() => sim.setViewMode('breadboard')}>
@@ -75,6 +96,8 @@ export function App() {
                   isRunning={sim.isRunning}
                   speed={sim.speed}
                   faultInjection={sim.faultInjection}
+                  faultQuiz={sim.faultQuiz}
+                  onDiagnoseComponent={sim.submitDiagnosis}
                   selectedDrawerItem={selectedDrawerItem}
                 />
               </Suspense>
@@ -92,6 +115,8 @@ export function App() {
               metrics={sim.snapshot.metrics}
               isRunning={sim.isRunning}
               faultInjection={sim.faultInjection}
+              faultQuiz={sim.faultQuiz}
+              onDiagnoseComponent={sim.submitDiagnosis}
               ch1Probe={sim.ch1Probe}
               ch2Probe={sim.ch2Probe}
               onAssignProbe={sim.assignProbe}

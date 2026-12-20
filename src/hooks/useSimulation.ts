@@ -1,4 +1,3 @@
-import LZString from 'lz-string';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createInitialState,
@@ -11,6 +10,7 @@ import type {
   SimulationState,
 } from '../engine';
 import {
+  DEFAULT_LAB08_TEMP_C,
   STARTER_LAB_PRESETS,
   getPresetById,
 } from '../data/starterCircuits';
@@ -20,15 +20,21 @@ import type {
   LabPreset,
   ScopeProbeDef,
 } from '../data/starterCircuits';
+import {
+  INITIAL_FAULT_QUIZ_STATE,
+  applyFaultScenario,
+  pickRandomFault,
+} from '../utils/faultQuiz';
+import type { FaultQuizState, FaultScenario } from '../utils/faultQuiz';
+import {
+  buildShareUrl,
+  decodeLabStateFromHash,
+  encodeLabStateToHash,
+} from '../utils/shareUrl';
+import type { ComponentOverride, ViewMode } from '../utils/shareUrl';
 
-export type ViewMode = '3d' | 'breadboard' | 'hybrid' | 'schematic';
-
-export interface ComponentOverride {
-  resistance?: number;
-  capacitance?: number;
-  /** For toggleable components such as smoothing capacitors (default true). */
-  enabled?: boolean;
-}
+export type { ComponentOverride, ViewMode };
+export type { FaultQuizState, FaultScenario };
 
 export const DSO_BUFFER_CAPACITY = 2048;
 
@@ -60,14 +66,6 @@ export interface SimulationSnapshot {
   psuMeasuredVoltage: number;
   psuMeasuredCurrent: number;
   psuInCurrentLimit: boolean;
-}
-
-interface SerializedLabState {
-  presetId?: string;
-  psu?: Partial<BenchPsuSettings>;
-  funcGen?: Partial<FunctionGenSettings>;
-  faultInjection?: boolean;
-  viewMode?: ViewMode;
 }
 
 function formatResistanceShort(ohms: number): string {
@@ -109,11 +107,25 @@ function applyComponentOverrides(
         };
       }
       if (comp.type === 'capacitor' && ov.capacitance !== undefined) {
-        const capacitance = Math.max(1e-9, ov.capacitance);
+        const capacitance = Math.max(1e-12, ov.capacitance);
         return {
           ...comp,
           capacitance,
           label: `${comp.id} (${formatCapacitanceShort(capacitance)})`,
+        };
+      }
+      if (comp.type === 'switch' && ov.closed !== undefined) {
+        return {
+          ...comp,
+          closed: ov.closed,
+        };
+      }
+      if (comp.type === 'transformer' && ov.turnsRatio !== undefined) {
+        const turnsRatio = Math.min(Math.max(ov.turnsRatio, 0.1), 10);
+        return {
+          ...comp,
+          turnsRatio,
+          label: `${comp.id} (n=${turnsRatio.toFixed(2)})`,
         };
       }
       return comp;
@@ -191,7 +203,6 @@ function computeScopeMetrics(
     };
   }
 
-  // Analyze recent window covering ~3 cycles (or last 240 samples) so startup transients don't skew steady-state ripple
   const samplesPerCycle =
     usesFuncGen && funcGenFreq > 0 && buf.lastDt > 0
       ? Math.round(1 / (funcGenFreq * buf.lastDt))
@@ -224,7 +235,6 @@ function computeScopeMetrics(
   const ch1Vpp = Math.max(0, ch1Max - ch1Min);
   const ch2Vpp = Math.max(0, ch2Max - ch2Min);
 
-  // Measure CH1 frequency via rising crossings across CH1 midpoint
   let ch1Freq = 0;
   if (ch1Vpp > 0.05) {
     const mid = (ch1Min + ch1Max) / 2;
@@ -253,7 +263,6 @@ function computeScopeMetrics(
     }
   }
 
-  // Detect op-amp rail clipping or scope vertical overdrive
   const hasRailClip =
     result.faults.some((f) => f.type === 'RAIL_CLIPPING') ||
     Object.values(result.components).some((c) => c.clipping === true);
@@ -276,17 +285,11 @@ function computeScopeMetrics(
   };
 }
 
-function readInitialHashState(): SerializedLabState | null {
-  try {
-    const hash = window.location.hash;
-    if (!hash.startsWith('#lab=')) return null;
-    const encoded = hash.slice(5);
-    const json = LZString.decompressFromEncodedURIComponent(encoded);
-    if (!json) return null;
-    return JSON.parse(json) as SerializedLabState;
-  } catch {
-    return null;
-  }
+function findBenchPsuComponent(circuit: Circuit) {
+  return (
+    circuit.components.find((c) => c.type === 'dc_source' && c.id === 'V_PSU') ??
+    circuit.components.find((c) => c.type === 'dc_source')
+  );
 }
 
 function stepCircuitWithPsuLimit(
@@ -297,7 +300,7 @@ function stepCircuitWithPsuLimit(
 ): SimulationResult {
   let res = stepTransient(baseCircuit, prevState, dt);
 
-  const dcComp = baseCircuit.components.find((c) => c.type === 'dc_source');
+  const dcComp = findBenchPsuComponent(baseCircuit);
   if (dcComp && dcComp.type === 'dc_source' && currentPsu.enabled) {
     const dcReadout = res.components[dcComp.id];
     const measuredI = Math.abs(dcReadout?.current ?? 0);
@@ -327,7 +330,7 @@ function createSnapshot(
   buf: DsoRingBuffer,
   res: SimulationResult,
 ): SimulationSnapshot {
-  const dcComp = circuit.components.find((c) => c.type === 'dc_source');
+  const dcComp = findBenchPsuComponent(circuit);
   const dcReadout = dcComp ? res.components[dcComp.id] : undefined;
 
   const psuMeasuredVoltage = currentPsu.enabled
@@ -394,71 +397,130 @@ function createWarmupBundle(
   return { state, buffer, lastResult: finalRes, snapshot };
 }
 
+function buildSolverCircuit(
+  preset: LabPreset,
+  psu: BenchPsuSettings,
+  funcGen: FunctionGenSettings,
+  overrides: Record<string, ComponentOverride>,
+  lab08TempC: number,
+  faultScenario: FaultScenario | null,
+): Circuit {
+  const base = preset.buildCircuit(psu, funcGen, false, { lab08TempC });
+  const withOverrides = applyComponentOverrides(base, overrides, false);
+  return applyFaultScenario(withOverrides, faultScenario);
+}
+
 export function useSimulation() {
-  const initialHash = useMemo(() => readInitialHashState(), []);
+  const initialHash = useMemo(
+    () => (typeof window !== 'undefined' ? decodeLabStateFromHash(window.location.hash) : null),
+    [],
+  );
+
   const initialPreset = useMemo(
     () => getPresetById(initialHash?.presetId ?? STARTER_LAB_PRESETS[0].id),
     [initialHash],
   );
 
+  const initialPsu = useMemo<BenchPsuSettings>(
+    () => ({
+      ...initialPreset.defaultPsu,
+      ...(initialHash?.psu ?? {}),
+    }),
+    [initialHash, initialPreset],
+  );
+
+  const initialFuncGen = useMemo<FunctionGenSettings>(
+    () => ({
+      ...initialPreset.defaultFuncGen,
+      ...(initialHash?.funcGen ?? {}),
+    }),
+    [initialHash, initialPreset],
+  );
+
+  const initialOverrides = useMemo<Record<string, ComponentOverride>>(
+    () => initialHash?.componentOverrides ?? {},
+    [initialHash],
+  );
+
+  const initialLab08TempC = initialHash?.lab08TempC ?? DEFAULT_LAB08_TEMP_C;
+
+  const initialFaultState = useMemo<FaultQuizState>(() => {
+    if (!initialHash?.faultInjection) return INITIAL_FAULT_QUIZ_STATE;
+    const base = initialPreset.buildCircuit(initialPsu, initialFuncGen, false, {
+      lab08TempC: initialLab08TempC,
+    });
+    const scenario = pickRandomFault(initialPreset.id, base);
+    if (!scenario) return INITIAL_FAULT_QUIZ_STATE;
+    return {
+      active: true,
+      scenario,
+      pickingMode: false,
+      status: 'active',
+      attempts: 0,
+      solvedCount: 0,
+      totalQuestions: 1,
+      lastWrongComponentId: null,
+    };
+  }, [initialFuncGen, initialHash, initialLab08TempC, initialPreset, initialPsu]);
+
   const [presetId, setPresetId] = useState<string>(initialPreset.id);
   const [viewMode, setViewMode] = useState<ViewMode>(initialHash?.viewMode ?? 'breadboard');
   const [isRunning, setIsRunning] = useState<boolean>(true);
-  const [speed, setSpeed] = useState<number>(0.45); // 0.05 .. 1.0
-  const [faultInjection, setFaultInjection] = useState<boolean>(
-    initialHash?.faultInjection ?? false,
-  );
+  const [speed, setSpeed] = useState<number>(0.45);
+  const [faultQuiz, setFaultQuiz] = useState<FaultQuizState>(initialFaultState);
+  const [lab08TempC, setLab08TempCState] = useState<number>(initialLab08TempC);
 
-  const [psu, setPsuState] = useState<BenchPsuSettings>(() => ({
-    ...initialPreset.defaultPsu,
-    ...(initialHash?.psu ?? {}),
-  }));
-
-  const [funcGen, setFuncGenState] = useState<FunctionGenSettings>(() => ({
-    ...initialPreset.defaultFuncGen,
-    ...(initialHash?.funcGen ?? {}),
-  }));
+  const [psu, setPsuState] = useState<BenchPsuSettings>(initialPsu);
+  const [funcGen, setFuncGenState] = useState<FunctionGenSettings>(initialFuncGen);
 
   const [voltsPerDiv, setVoltsPerDiv] = useState<number>(initialPreset.defaultVoltsPerDiv);
   const [timePerDiv, setTimePerDiv] = useState<number>(initialPreset.defaultTimePerDiv);
   const [verticalPosition, setVerticalPosition] = useState<number>(0);
 
-  const [componentOverrides, setComponentOverrides] = useState<Record<string, ComponentOverride>>(
-    {},
-  );
+  const [componentOverrides, setComponentOverrides] =
+    useState<Record<string, ComponentOverride>>(initialOverrides);
   const [ch1Probe, setCh1Probe] = useState<ScopeProbeDef>(initialPreset.ch1Probe);
   const [ch2Probe, setCh2Probe] = useState<ScopeProbeDef>(initialPreset.ch2Probe);
 
   const activePreset = useMemo(() => getPresetById(presetId), [presetId]);
+  const faultInjection = faultQuiz.active;
+  const activeFaultScenario = faultQuiz.active ? faultQuiz.scenario : null;
 
+  /** Clean base circuit (no secret fault mutated onto labels). */
   const rawPresetCircuit = useMemo(
-    () => activePreset.buildCircuit(psu, funcGen, faultInjection),
-    [activePreset, psu, funcGen, faultInjection],
+    () => activePreset.buildCircuit(psu, funcGen, false, { lab08TempC }),
+    [activePreset, psu, funcGen, lab08TempC],
   );
 
-  /** Full display circuit (with live values, keeping disabled caps visible for toggling back on). */
+  /**
+   * Display circuit shown on 2D/3D stage.
+   * Keeps nominal component labels/color bands during active Fault Quiz so the faulty part stays hidden!
+   */
   const displayCircuit = useMemo(
     () => applyComponentOverrides(rawPresetCircuit, componentOverrides, true),
     [rawPresetCircuit, componentOverrides],
   );
 
-  /** Active electrical circuit passed into the MNA solver (omits disabled/open components). */
-  const activeCircuit = useMemo(
-    () => applyComponentOverrides(rawPresetCircuit, componentOverrides, false),
-    [rawPresetCircuit, componentOverrides],
-  );
+  /** Active electrical circuit passed into the MNA solver (omits bypassed caps + applies secret fault). */
+  const activeCircuit = useMemo(() => {
+    const withOverrides = applyComponentOverrides(rawPresetCircuit, componentOverrides, false);
+    return applyFaultScenario(withOverrides, activeFaultScenario);
+  }, [rawPresetCircuit, componentOverrides, activeFaultScenario]);
 
-  // Pure one-time initial warmup (no ref reads/writes during render)
+  // Pure one-time initial warmup
   const [initialWarmup] = useState(() =>
     createWarmupBundle(
-      initialPreset.buildCircuit(
-        { ...initialPreset.defaultPsu, ...(initialHash?.psu ?? {}) },
-        { ...initialPreset.defaultFuncGen, ...(initialHash?.funcGen ?? {}) },
-        initialHash?.faultInjection ?? false,
+      buildSolverCircuit(
+        initialPreset,
+        initialPsu,
+        initialFuncGen,
+        initialOverrides,
+        initialLab08TempC,
+        initialFaultState.active ? initialFaultState.scenario : null,
       ),
       initialPreset,
-      { ...initialPreset.defaultPsu, ...(initialHash?.psu ?? {}) },
-      { ...initialPreset.defaultFuncGen, ...(initialHash?.funcGen ?? {}) },
+      initialPsu,
+      initialFuncGen,
       initialPreset.defaultVoltsPerDiv,
     ),
   );
@@ -471,6 +533,8 @@ export function useSimulation() {
   const speedRef = useRef<number>(speed);
   const voltsPerDivRef = useRef<number>(voltsPerDiv);
   const overridesRef = useRef<Record<string, ComponentOverride>>(componentOverrides);
+  const lab08TempRef = useRef<number>(lab08TempC);
+  const faultScenarioRef = useRef<FaultScenario | null>(activeFaultScenario);
   const ch1ProbeRef = useRef<ScopeProbeDef>(ch1Probe);
   const ch2ProbeRef = useRef<ScopeProbeDef>(ch2Probe);
 
@@ -489,21 +553,24 @@ export function useSimulation() {
     speedRef.current = speed;
     voltsPerDivRef.current = voltsPerDiv;
     overridesRef.current = componentOverrides;
+    lab08TempRef.current = lab08TempC;
+    faultScenarioRef.current = activeFaultScenario;
     ch1ProbeRef.current = ch1Probe;
     ch2ProbeRef.current = ch2Probe;
   }, [
     activeCircuit,
+    activeFaultScenario,
     activePreset,
-    psu,
-    funcGen,
-    speed,
-    voltsPerDiv,
-    componentOverrides,
     ch1Probe,
     ch2Probe,
+    componentOverrides,
+    funcGen,
+    lab08TempC,
+    psu,
+    speed,
+    voltsPerDiv,
   ]);
 
-  // Execute one transient step with optional Bench PSU constant-current (CC) limiting
   const executeSingleStep = useCallback((dt: number): SimulationResult => {
     const res = stepCircuitWithPsuLimit(
       circuitRef.current,
@@ -536,7 +603,6 @@ export function useSimulation() {
     );
   }, []);
 
-  // Pre-warm helper for preset switches (called strictly from event handlers)
   const prewarmSimulation = useCallback(
     (
       circuit: Circuit,
@@ -583,12 +649,11 @@ export function useSimulation() {
       const fg = funcGenRef.current;
       const dt = computeAdaptiveDt(preset, fg);
 
-      // Scale sim advancement smoothly relative to frequency so 1 Hz..10 kHz all stay 60fps & legible
-      const speedVal = speedRef.current; // 0.05..1.0
+      const speedVal = speedRef.current;
       const simRate =
         preset.usesFuncGen && fg.frequency > 0
-          ? (speedVal * 5.0) / fg.frequency // up to 5 cycles/sec at 100% speed
-          : speedVal * 0.12; // 120 ms/sec for pure DC labs
+          ? (speedVal * 5.0) / fg.frequency
+          : speedVal * 0.12;
 
       timeAccumulator += elapsedSec * simRate;
 
@@ -602,12 +667,10 @@ export function useSimulation() {
         stepsRun += 1;
       }
 
-      // Discard leftover backlog if capped
       if (stepsRun >= maxStepsPerFrame) {
         timeAccumulator = 0;
       }
 
-      // Throttle React state updates to ~16.6 Hz (every 60ms) to avoid React churn
       if (lastRes && now - lastUiPushRef.current >= 60) {
         lastUiPushRef.current = now;
         setSnapshot(buildSnapshotFromResult(lastRes));
@@ -620,7 +683,6 @@ export function useSimulation() {
     return () => window.cancelAnimationFrame(rafId);
   }, [buildSnapshotFromResult, executeSingleStep, isRunning]);
 
-  // If paused and the user adjusts a knob/switch, solve 1 step immediately so LCD/Stage reflect the change
   const refreshIfPaused = useCallback(
     (
       nextCircuit: Circuit,
@@ -647,9 +709,16 @@ export function useSimulation() {
       setPresetId(nextPreset.id);
       setPsuState(nextPreset.defaultPsu);
       setFuncGenState(nextPreset.defaultFuncGen);
-      setFaultInjection(false);
+      setFaultQuiz((prev) => ({
+        ...INITIAL_FAULT_QUIZ_STATE,
+        solvedCount: prev.solvedCount,
+        totalQuestions: prev.totalQuestions,
+      }));
+      faultScenarioRef.current = null;
       setComponentOverrides({});
       overridesRef.current = {};
+      setLab08TempCState(DEFAULT_LAB08_TEMP_C);
+      lab08TempRef.current = DEFAULT_LAB08_TEMP_C;
       setCh1Probe(nextPreset.ch1Probe);
       setCh2Probe(nextPreset.ch2Probe);
       setVoltsPerDiv(nextPreset.defaultVoltsPerDiv);
@@ -660,6 +729,7 @@ export function useSimulation() {
         nextPreset.defaultPsu,
         nextPreset.defaultFuncGen,
         false,
+        { lab08TempC: DEFAULT_LAB08_TEMP_C },
       );
       const nextSnap = prewarmSimulation(
         nextCircuit,
@@ -680,7 +750,6 @@ export function useSimulation() {
   const singleStep = useCallback(() => {
     setIsRunning(false);
     const dt = computeAdaptiveDt(presetRef.current, funcGenRef.current);
-    // Advance a visible slow-motion step (~1/20th of a cycle = 4 solver sub-steps)
     let res = latestResultRef.current;
     for (let i = 0; i < 4; i++) {
       res = executeSingleStep(dt);
@@ -694,39 +763,192 @@ export function useSimulation() {
     (patch: Partial<BenchPsuSettings>) => {
       setPsuState((prev) => {
         const next = { ...prev, ...patch };
-        const base = activePreset.buildCircuit(next, funcGenRef.current, faultInjection);
-        const nextCircuit = applyComponentOverrides(base, overridesRef.current, false);
+        const nextCircuit = buildSolverCircuit(
+          activePreset,
+          next,
+          funcGenRef.current,
+          overridesRef.current,
+          lab08TempRef.current,
+          faultScenarioRef.current,
+        );
         refreshIfPaused(nextCircuit, activePreset, next, funcGenRef.current);
         return next;
       });
     },
-    [activePreset, faultInjection, refreshIfPaused],
+    [activePreset, refreshIfPaused],
   );
 
   const updateFuncGen = useCallback(
     (patch: Partial<FunctionGenSettings>) => {
       setFuncGenState((prev) => {
         const next = { ...prev, ...patch };
-        const base = activePreset.buildCircuit(psuRef.current, next, faultInjection);
-        const nextCircuit = applyComponentOverrides(base, overridesRef.current, false);
+        const nextCircuit = buildSolverCircuit(
+          activePreset,
+          psuRef.current,
+          next,
+          overridesRef.current,
+          lab08TempRef.current,
+          faultScenarioRef.current,
+        );
         refreshIfPaused(nextCircuit, activePreset, psuRef.current, next);
         return next;
       });
     },
-    [activePreset, faultInjection, refreshIfPaused],
+    [activePreset, refreshIfPaused],
   );
 
-  const toggleFaultInjection = useCallback(
-    (nextFault: boolean) => {
-      setFaultInjection(nextFault);
-      // Clear overrides so the faulted component value takes immediate effect
-      setComponentOverrides({});
-      overridesRef.current = {};
-      const nextCircuit = activePreset.buildCircuit(psuRef.current, funcGenRef.current, nextFault);
+  const setLab08TempC = useCallback(
+    (nextTemp: number) => {
+      const clamped = Math.min(Math.max(Number.isFinite(nextTemp) ? nextTemp : DEFAULT_LAB08_TEMP_C, 0), 100);
+      setLab08TempCState(clamped);
+      lab08TempRef.current = clamped;
+      const nextCircuit = buildSolverCircuit(
+        activePreset,
+        psuRef.current,
+        funcGenRef.current,
+        overridesRef.current,
+        clamped,
+        faultScenarioRef.current,
+      );
       refreshIfPaused(nextCircuit, activePreset, psuRef.current, funcGenRef.current);
     },
     [activePreset, refreshIfPaused],
   );
+
+  // Interactive Fault Injection Quiz Mode
+  const toggleFaultInjection = useCallback(
+    (nextFault: boolean) => {
+      setComponentOverrides({});
+      overridesRef.current = {};
+
+      if (!nextFault) {
+        faultScenarioRef.current = null;
+        setFaultQuiz((prev) => ({
+          ...prev,
+          active: false,
+          scenario: null,
+          pickingMode: false,
+          status: 'idle',
+          lastWrongComponentId: null,
+        }));
+        const cleanCircuit = buildSolverCircuit(
+          activePreset,
+          psuRef.current,
+          funcGenRef.current,
+          {},
+          lab08TempRef.current,
+          null,
+        );
+        const snap = prewarmSimulation(
+          cleanCircuit,
+          activePreset,
+          psuRef.current,
+          funcGenRef.current,
+          voltsPerDivRef.current,
+        );
+        setSnapshot(snap);
+        return;
+      }
+
+      const base = activePreset.buildCircuit(psuRef.current, funcGenRef.current, false, {
+        lab08TempC: lab08TempRef.current,
+      });
+      const scenario = pickRandomFault(activePreset.id, base);
+      faultScenarioRef.current = scenario;
+      setFaultQuiz((prev) => ({
+        ...prev,
+        active: Boolean(scenario),
+        scenario,
+        pickingMode: false,
+        status: scenario ? 'active' : 'idle',
+        totalQuestions: scenario ? prev.totalQuestions + 1 : prev.totalQuestions,
+        lastWrongComponentId: null,
+      }));
+
+      const faultedCircuit = applyFaultScenario(base, scenario);
+      const snap = prewarmSimulation(
+        faultedCircuit,
+        activePreset,
+        psuRef.current,
+        funcGenRef.current,
+        voltsPerDivRef.current,
+      );
+      setSnapshot(snap);
+    },
+    [activePreset, prewarmSimulation],
+  );
+
+  const nextRandomFault = useCallback(() => {
+    setComponentOverrides({});
+    overridesRef.current = {};
+    const base = activePreset.buildCircuit(psuRef.current, funcGenRef.current, false, {
+      lab08TempC: lab08TempRef.current,
+    });
+    const scenario = pickRandomFault(activePreset.id, base, faultScenarioRef.current?.id);
+    faultScenarioRef.current = scenario;
+    setFaultQuiz((prev) => ({
+      ...prev,
+      active: Boolean(scenario),
+      scenario,
+      pickingMode: false,
+      status: scenario ? 'active' : 'idle',
+      totalQuestions: scenario ? prev.totalQuestions + 1 : prev.totalQuestions,
+      lastWrongComponentId: null,
+    }));
+
+    const faultedCircuit = applyFaultScenario(base, scenario);
+    const snap = prewarmSimulation(
+      faultedCircuit,
+      activePreset,
+      psuRef.current,
+      funcGenRef.current,
+      voltsPerDivRef.current,
+    );
+    setSnapshot(snap);
+  }, [activePreset, prewarmSimulation]);
+
+  const startDiagnosePick = useCallback(() => {
+    setFaultQuiz((prev) =>
+      prev.active && prev.status === 'active'
+        ? { ...prev, pickingMode: true, lastWrongComponentId: null }
+        : prev,
+    );
+  }, []);
+
+  const cancelDiagnosePick = useCallback(() => {
+    setFaultQuiz((prev) => ({ ...prev, pickingMode: false }));
+  }, []);
+
+  const submitDiagnosis = useCallback((componentId: string) => {
+    setFaultQuiz((prev) => {
+      if (!prev.active || !prev.scenario || prev.status !== 'active') return prev;
+      const isCorrect = prev.scenario.componentId === componentId;
+      if (isCorrect) {
+        return {
+          ...prev,
+          pickingMode: false,
+          status: 'solved',
+          attempts: prev.attempts + 1,
+          solvedCount: prev.solvedCount + 1,
+          lastWrongComponentId: null,
+        };
+      }
+      return {
+        ...prev,
+        pickingMode: false,
+        attempts: prev.attempts + 1,
+        lastWrongComponentId: componentId,
+      };
+    });
+  }, []);
+
+  const revealFaultAnswer = useCallback(() => {
+    setFaultQuiz((prev) =>
+      prev.active && prev.scenario
+        ? { ...prev, pickingMode: false, status: 'revealed', lastWrongComponentId: null }
+        : prev,
+    );
+  }, []);
 
   const updateComponentOverride = useCallback(
     (componentId: string, patch: ComponentOverride) => {
@@ -739,17 +961,19 @@ export function useSimulation() {
           },
         };
         overridesRef.current = next;
-        const base = activePreset.buildCircuit(
+        const nextCircuit = buildSolverCircuit(
+          activePreset,
           psuRef.current,
           funcGenRef.current,
-          faultInjection,
+          next,
+          lab08TempRef.current,
+          faultScenarioRef.current,
         );
-        const nextCircuit = applyComponentOverrides(base, next, false);
         refreshIfPaused(nextCircuit, activePreset, psuRef.current, funcGenRef.current);
         return next;
       });
     },
-    [activePreset, faultInjection, refreshIfPaused],
+    [activePreset, refreshIfPaused],
   );
 
   const resetComponentOverride = useCallback(
@@ -759,17 +983,19 @@ export function useSimulation() {
         const next = { ...prev };
         delete next[componentId];
         overridesRef.current = next;
-        const base = activePreset.buildCircuit(
+        const nextCircuit = buildSolverCircuit(
+          activePreset,
           psuRef.current,
           funcGenRef.current,
-          faultInjection,
+          next,
+          lab08TempRef.current,
+          faultScenarioRef.current,
         );
-        const nextCircuit = applyComponentOverrides(base, next, false);
         refreshIfPaused(nextCircuit, activePreset, psuRef.current, funcGenRef.current);
         return next;
       });
     },
-    [activePreset, faultInjection, refreshIfPaused],
+    [activePreset, refreshIfPaused],
   );
 
   const assignProbe = useCallback(
@@ -803,25 +1029,29 @@ export function useSimulation() {
   );
 
   const shareLabLink = useCallback(async (): Promise<string> => {
-    const payload: SerializedLabState = {
+    const payload = {
       presetId,
       psu,
       funcGen,
-      faultInjection,
+      componentOverrides,
       viewMode,
+      lab08TempC,
+      faultInjection,
     };
-    const encoded = LZString.compressToEncodedURIComponent(JSON.stringify(payload));
-    const url = `${window.location.origin}${window.location.pathname}#lab=${encoded}`;
-    window.history.replaceState(null, '', `#lab=${encoded}`);
+    const hash = encodeLabStateToHash(payload);
+    const url = buildShareUrl(payload);
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', hash);
+    }
     try {
-      if (navigator.clipboard?.writeText) {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(url);
       }
     } catch {
       // Clipboard may be unavailable in non-HTTPS contexts; URL hash is still updated
     }
     return url;
-  }, [faultInjection, funcGen, presetId, psu, viewMode]);
+  }, [componentOverrides, faultInjection, funcGen, lab08TempC, presetId, psu, viewMode]);
 
   return {
     presets: STARTER_LAB_PRESETS,
@@ -843,7 +1073,15 @@ export function useSimulation() {
     speed,
     setSpeed,
     faultInjection,
+    faultQuiz,
     toggleFaultInjection,
+    startDiagnosePick,
+    cancelDiagnosePick,
+    submitDiagnosis,
+    revealFaultAnswer,
+    nextRandomFault,
+    lab08TempC,
+    setLab08TempC,
     psu,
     updatePsu,
     funcGen,

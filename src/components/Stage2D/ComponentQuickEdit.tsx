@@ -21,13 +21,18 @@ export interface ComponentQuickEditProps {
   onClose: () => void;
 }
 
-const RESISTOR_PRESETS = [33, 100, 220, 470, 1000, 3300, 10000] as const;
-const CAPACITOR_PRESETS = [10e-6, 47e-6, 100e-6, 220e-6, 470e-6] as const;
+const RESISTOR_PRESETS = [33, 47, 100, 220, 470, 1000, 3300, 10000] as const;
+const CAPACITOR_PRESETS = [0.1e-6, 1e-6, 4.7e-6, 10e-6, 100e-6, 470e-6] as const;
+const TURNS_RATIO_PRESETS = [
+  { value: 0.5, label: '2:1 (0.5)' },
+  { value: 1.0, label: '1:1 (1.0)' },
+  { value: 2.0, label: '1:2 (2.0)' },
+] as const;
 
 const MIN_R_LOG = Math.log10(10); // 10 Ω
 const MAX_R_LOG = Math.log10(100000); // 100 kΩ
 
-const MIN_C_LOG = Math.log10(1e-6); // 1 µF
+const MIN_C_LOG = Math.log10(0.1e-6); // 0.1 µF (100 nF)
 const MAX_C_LOG = Math.log10(1000e-6); // 1000 µF
 
 function roundNiceResistance(val: number): number {
@@ -39,8 +44,9 @@ function roundNiceResistance(val: number): number {
 
 function roundNiceCapacitance(farads: number): number {
   const uf = farads * 1e6;
+  if (uf < 1) return Math.max(0.1, Number(uf.toFixed(1))) * 1e-6;
   const roundedUf = uf < 20 ? Math.round(uf) : uf < 200 ? Math.round(uf / 5) * 5 : Math.round(uf / 20) * 20;
-  return Math.max(1, roundedUf) * 1e-6;
+  return Math.max(0.1, roundedUf) * 1e-6;
 }
 
 export function ComponentQuickEdit({
@@ -241,8 +247,8 @@ export function ComponentQuickEdit({
                   className="vb-slider w-full"
                 />
                 <div className="flex justify-between text-[9px] vb-mono text-slate-500 mt-0.5">
-                  <span>1 µF</span>
-                  <span>100 µF</span>
+                  <span>100 nF</span>
+                  <span>10 µF</span>
                   <span>1000 µF</span>
                 </div>
               </div>
@@ -274,27 +280,140 @@ export function ComponentQuickEdit({
           );
         })()}
 
-        {/* DIODE / LED / OPAMP / SOURCE INSPECTOR */}
-        {component.type !== 'resistor' && component.type !== 'capacitor' && (
-          <div className="space-y-1.5 text-[11px] vb-mono">
-            <div className="flex justify-between">
-              <span className="text-slate-400">Voltage Drop</span>
-              <span className="text-cyan-300 font-semibold">
-                {formatVoltage(readout?.voltageDrop ?? 0)}
-              </span>
+        {/* SPST SWITCH LIVE TOGGLE */}
+        {component.type === 'switch' && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-300">Contact State</span>
+              <button
+                type="button"
+                onClick={() => onUpdate({ closed: !component.closed })}
+                className={`px-2.5 py-1 rounded text-[10.5px] font-bold vb-mono border flex items-center gap-1 cursor-pointer transition-all ${
+                  component.closed
+                    ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500/60'
+                    : 'bg-amber-950/80 text-amber-300 border-amber-500/60'
+                }`}
+              >
+                <Power size={11} />
+                <span>{component.closed ? 'CLOSED (ON)' : 'OPEN (OFF)'}</span>
+              </button>
             </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">Current</span>
+            <div className="flex justify-between text-[11px] vb-mono">
+              <span className="text-slate-400">Branch Current</span>
               <span className="text-emerald-300 font-semibold">
                 {formatCurrent(readout?.current ?? 0)}
               </span>
             </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">Power</span>
-              <span className="text-amber-300 font-semibold">
-                {formatPower(readout?.power ?? 0)}
+          </div>
+        )}
+
+        {/* TRANSFORMER TURNS RATIO LIVE TUNER */}
+        {component.type === 'transformer' && (
+          <div className="space-y-2">
+            <div className="flex justify-between text-[11px] vb-mono">
+              <span className="text-slate-400">Primary Vp</span>
+              <span className="text-yellow-300 font-semibold">
+                {formatVoltage(readout?.primaryVoltage ?? 0)}
               </span>
             </div>
+            <div className="flex justify-between text-[11px] vb-mono">
+              <span className="text-slate-400">Secondary Vs</span>
+              <span className="text-cyan-300 font-semibold">
+                {formatVoltage(readout?.secondaryVoltage ?? 0)}
+              </span>
+            </div>
+            <div className="pt-1 border-t border-slate-800">
+              <div className="text-[10px] text-slate-400 mb-1">Turns Ratio (n = Ns/Np)</div>
+              <div className="flex gap-1">
+                {TURNS_RATIO_PRESETS.map((opt) => {
+                  const active = Math.abs(component.turnsRatio - opt.value) < 0.02;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => onUpdate({ turnsRatio: opt.value })}
+                      className={`flex-1 px-1.5 py-1 rounded text-[9.5px] vb-mono border cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-amber-500/25 text-amber-200 border-amber-400/70'
+                          : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:border-slate-500'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* DIODE / LED / OPAMP / RELAY / MOTOR / SOURCE INSPECTOR */}
+        {component.type !== 'resistor' &&
+          component.type !== 'capacitor' &&
+          component.type !== 'switch' &&
+          component.type !== 'transformer' && (
+          <div className="space-y-1.5 text-[11px] vb-mono">
+            {component.type === 'relay' ? (
+              <>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Coil Current</span>
+                  <span className="text-emerald-300 font-semibold">
+                    {formatCurrent(readout?.coilCurrent ?? 0)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Armature</span>
+                  <span className={readout?.energized ? 'text-emerald-300 font-bold' : 'text-amber-300 font-bold'}>
+                    {readout?.energized ? 'ENERGIZED (NO)' : 'RELEASED (NC)'}
+                  </span>
+                </div>
+                <div className="pt-1 border-t border-slate-800 text-[10px] text-slate-400 font-sans">
+                  Pull-in ≥ 30 mA · Drop-out ≤ 15 mA (hysteresis).
+                </div>
+              </>
+            ) : component.type === 'dc_motor' ? (
+              <>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Shaft Speed</span>
+                  <span className="text-cyan-300 font-bold">
+                    {Math.round(readout?.rpm ?? 0)} RPM
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Back-EMF Eb</span>
+                  <span className="text-amber-300 font-semibold">
+                    {formatVoltage(readout?.backEmf ?? 0)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Armature Ia</span>
+                  <span className="text-emerald-300 font-semibold">
+                    {formatCurrent(readout?.current ?? 0)}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Voltage Drop</span>
+                  <span className="text-cyan-300 font-semibold">
+                    {formatVoltage(readout?.voltageDrop ?? 0)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Current</span>
+                  <span className="text-emerald-300 font-semibold">
+                    {formatCurrent(readout?.current ?? 0)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Power</span>
+                  <span className="text-amber-300 font-semibold">
+                    {formatPower(readout?.power ?? 0)}
+                  </span>
+                </div>
+              </>
+            )}
             {component.type === 'led' && (
               <div className="pt-1 border-t border-slate-800 text-[10px] text-slate-400 font-sans">
                 Max safe current: <strong className="text-slate-200">{((component.maxCurrent ?? 0.02) * 1000).toFixed(0)} mA</strong>.

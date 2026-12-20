@@ -27,7 +27,11 @@ export type BreadboardComponentKind =
   | 'capacitor'
   | 'diode'
   | 'led'
-  | 'dip8';
+  | 'dip8'
+  | 'switch'
+  | 'transformer'
+  | 'relay'
+  | 'dc_motor';
 
 export interface BreadboardComponentPlacement {
   componentId: string;
@@ -73,7 +77,18 @@ export interface SchematicWireDef {
 
 export interface SchematicComponentPlacement {
   componentId: string;
-  kind: 'ac_source' | 'dc_source' | 'resistor' | 'capacitor' | 'diode' | 'led' | 'opamp';
+  kind:
+    | 'ac_source'
+    | 'dc_source'
+    | 'resistor'
+    | 'capacitor'
+    | 'diode'
+    | 'led'
+    | 'opamp'
+    | 'switch'
+    | 'transformer'
+    | 'relay'
+    | 'dc_motor';
   p1: Point2D;
   p2: Point2D;
   /** Third terminal (e.g., op-amp output) */
@@ -943,23 +958,18 @@ function buildLab05SchematicLayout(): SchematicLayout {
 }
 
 // ============================================================================
-// LAB 01: BENCH PSU & LED CURRENT LIMITER
+// LAB 01: VOLTAGE DIVIDER & THERMAL OVERLOAD DEMO
 // ============================================================================
 
 function buildLab01BreadboardLayout(): BreadboardLayout {
   const r1Left = holePos('G', 16);
-  const r1Right = holePos('G', 26);
-
-  const ledAnode = holePos('H', 33);
-  const ledCathode = holePos('C', 33);
-
-  const capPos = holePos('H', 42);
-  const capNeg = holePos('C', 42);
+  const r1Right = holePos('G', 27);
+  const r2Left = holePos('G', 34);
+  const r2Right = holePos('G', 45);
 
   const wires: BreadboardWireDef[] = [
-    // Bench PSU +VCC lead (Red) -> top_pos rail
     {
-      id: 'w1-bench-vcc',
+      id: 'w1d-bench-vcc',
       nodeId: 'vcc',
       color: 'red',
       isBenchLead: true,
@@ -973,9 +983,8 @@ function buildLab01BreadboardLayout(): BreadboardLayout {
       currentSign: 1,
       dotCount: 4,
     },
-    // Bench PSU GND lead (Black) -> bot_neg rail
     {
-      id: 'w1-bench-gnd',
+      id: 'w1d-bench-gnd',
       nodeId: 'gnd',
       color: 'black',
       isBenchLead: true,
@@ -989,9 +998,8 @@ function buildLab01BreadboardLayout(): BreadboardLayout {
       currentSign: -1,
       dotCount: 4,
     },
-    // Top rail VCC -> R1 left (col 16)
     {
-      id: 'w1-rail-to-r1',
+      id: 'w1d-vcc-r1',
       nodeId: 'vcc',
       color: 'red',
       segment: buildCurvedWireSegment(railPos('top_pos', 16), holePos('I', 16), -16),
@@ -999,9 +1007,404 @@ function buildLab01BreadboardLayout(): BreadboardLayout {
       currentSign: 1,
       dotCount: 3,
     },
-    // R1 right (col 26) -> LED1 anode (col 33)
     {
-      id: 'w1-r1-to-led',
+      id: 'w1d-r1-r2',
+      nodeId: 'v_div',
+      color: 'yellow',
+      segment: buildCurvedWireSegment(holePos('I', 27), holePos('I', 34), -24),
+      currentSourceId: 'R2',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    {
+      id: 'w1d-r2-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(holePos('F', 45), railPos('bot_neg', 45), 18),
+      currentSourceId: 'R2',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    {
+      id: 'w1d-gnd-return',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(railPos('bot_neg', 45), railPos('bot_neg', 8), 10),
+      currentSourceId: 'R2',
+      currentSign: 1,
+      dotCount: 5,
+    },
+  ];
+
+  const components: BreadboardComponentPlacement[] = [
+    {
+      componentId: 'R1',
+      kind: 'resistor',
+      p1: r1Left,
+      p2: r1Right,
+      center: midPoint(r1Left, r1Right),
+      labelOffset: { x: 0, y: -30 },
+    },
+    {
+      componentId: 'R2',
+      kind: 'resistor',
+      p1: r2Left,
+      p2: r2Right,
+      center: midPoint(r2Left, r2Right),
+      labelOffset: { x: 0, y: -30 },
+    },
+  ];
+
+  const nodes: NodeAnchorDef[] = [
+    { nodeId: 'v_div', label: 'TP2 (Vdiv)', shortTag: 'TP2', pos: holePos('J', 30) },
+    { nodeId: 'vcc', label: 'VCC (PSU+)', shortTag: 'VCC', pos: railPos('top_pos', 24) },
+    { nodeId: 'gnd', label: 'GND Reference', shortTag: 'GND', pos: railPos('bot_neg', 24) },
+  ];
+
+  return {
+    presetId: 'lab01-voltage-divider',
+    wires,
+    components,
+    nodes,
+    hybridJunctions: [r1Left, r1Right, r2Left, r2Right],
+  };
+}
+
+function buildLab01SchematicLayout(): SchematicLayout {
+  const psuTop: Point2D = { x: 220, y: 120 };
+  const psuBot: Point2D = { x: 220, y: 310 };
+  const r1Top: Point2D = { x: 500, y: 120 };
+  const r1Bot: Point2D = { x: 500, y: 225 };
+  const r2Top: Point2D = { x: 500, y: 225 };
+  const r2Bot: Point2D = { x: 500, y: 345 };
+  const gndY = 360;
+
+  const wires: SchematicWireDef[] = [
+    {
+      id: 's1d-vcc',
+      nodeId: 'vcc',
+      points: [psuTop, r1Top],
+      currentSourceId: 'R1',
+      currentSign: 1,
+      dotCount: 4,
+    },
+    {
+      id: 's1d-vdiv',
+      nodeId: 'v_div',
+      points: [r1Bot, { x: 740, y: 225 }],
+      currentSourceId: 'R2',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    {
+      id: 's1d-gnd',
+      nodeId: 'gnd',
+      points: [r2Bot, { x: 500, y: gndY }, { x: 220, y: gndY }, psuBot],
+      currentSourceId: 'R2',
+      currentSign: 1,
+      dotCount: 5,
+    },
+  ];
+
+  const components: SchematicComponentPlacement[] = [
+    {
+      componentId: 'V_PSU',
+      kind: 'dc_source',
+      p1: psuTop,
+      p2: psuBot,
+      center: midPoint(psuTop, psuBot),
+      orientation: 'vertical',
+      labelOffset: { x: -58, y: 0 },
+    },
+    {
+      componentId: 'R1',
+      kind: 'resistor',
+      p1: r1Top,
+      p2: r1Bot,
+      center: midPoint(r1Top, r1Bot),
+      orientation: 'vertical',
+      labelOffset: { x: -46, y: 0 },
+    },
+    {
+      componentId: 'R2',
+      kind: 'resistor',
+      p1: r2Top,
+      p2: r2Bot,
+      center: midPoint(r2Top, r2Bot),
+      orientation: 'vertical',
+      labelOffset: { x: -46, y: 0 },
+    },
+  ];
+
+  const nodes: NodeAnchorDef[] = [
+    { nodeId: 'v_div', label: 'TP2 (Vdiv)', shortTag: 'TP2', pos: { x: 740, y: 225 } },
+    { nodeId: 'vcc', label: 'VCC (PSU+)', shortTag: 'VCC', pos: { x: 360, y: 120 } },
+    { nodeId: 'gnd', label: 'GND Reference', shortTag: 'GND', pos: { x: 360, y: gndY } },
+  ];
+
+  return {
+    presetId: 'lab01-voltage-divider',
+    viewBox: { width: 1000, height: 440 },
+    wires,
+    components,
+    nodes,
+    junctions: [r1Bot, { x: 500, y: gndY }],
+    grounds: [{ pos: { x: 500, y: gndY } }],
+  };
+}
+
+// ============================================================================
+// LAB 02: RC LOW-PASS FILTER
+// ============================================================================
+
+function buildLab02BreadboardLayout(): BreadboardLayout {
+  const r1Left = holePos('G', 17);
+  const r1Right = holePos('G', 29);
+  const c1Pos = holePos('H', 39);
+  const c1Neg = holePos('C', 39);
+
+  const wires: BreadboardWireDef[] = [
+    {
+      id: 'w2-bench-ac',
+      nodeId: 'v_in',
+      color: 'yellow',
+      isBenchLead: true,
+      segment: {
+        p0: { x: 0, y: 185 },
+        p1: { x: 64, y: 170 },
+        p2: { x: 96, y: 74 },
+        p3: railPos('top_pos', 4),
+      },
+      currentSourceId: 'V_AC',
+      currentSign: 1,
+      dotCount: 4,
+    },
+    {
+      id: 'w2-bench-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      isBenchLead: true,
+      segment: {
+        p0: { x: 0, y: 235 },
+        p1: { x: 66, y: 285 },
+        p2: { x: 98, y: 394 },
+        p3: railPos('bot_neg', 4),
+      },
+      currentSourceId: 'V_AC',
+      currentSign: -1,
+      dotCount: 4,
+    },
+    {
+      id: 'w2-vin-r1',
+      nodeId: 'v_in',
+      color: 'yellow',
+      segment: buildCurvedWireSegment(railPos('top_pos', 17), holePos('I', 17), -16),
+      currentSourceId: 'R1',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    {
+      id: 'w2-r1-c1',
+      nodeId: 'v_out',
+      color: 'cyan',
+      segment: buildCurvedWireSegment(holePos('I', 29), holePos('I', 39), -26),
+      currentSourceId: 'R1',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    {
+      id: 'w2-c1-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(holePos('B', 39), railPos('bot_neg', 39), 16),
+      currentSourceId: 'C1',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 'w2-gnd-return',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(railPos('bot_neg', 39), railPos('bot_neg', 8), 10),
+      currentSourceId: 'C1',
+      currentSign: 1,
+      dotCount: 5,
+    },
+  ];
+
+  const components: BreadboardComponentPlacement[] = [
+    {
+      componentId: 'R1',
+      kind: 'resistor',
+      p1: r1Left,
+      p2: r1Right,
+      center: midPoint(r1Left, r1Right),
+      labelOffset: { x: 0, y: -30 },
+    },
+    {
+      componentId: 'C1',
+      kind: 'capacitor',
+      p1: c1Pos,
+      p2: c1Neg,
+      center: midPoint(c1Pos, c1Neg),
+      labelOffset: { x: 0, y: -56 },
+    },
+  ];
+
+  const nodes: NodeAnchorDef[] = [
+    { nodeId: 'v_out', label: 'TP2 (Vout)', shortTag: 'TP2', pos: holePos('G', 39) },
+    { nodeId: 'v_in', label: 'TP1 (Vin)', shortTag: 'TP1', pos: railPos('top_pos', 24) },
+    { nodeId: 'gnd', label: 'GND Reference', shortTag: 'GND', pos: railPos('bot_neg', 24) },
+  ];
+
+  return {
+    presetId: 'lab02-rc-lowpass',
+    wires,
+    components,
+    nodes,
+    hybridJunctions: [r1Left, r1Right, c1Pos],
+  };
+}
+
+function buildLab02SchematicLayout(): SchematicLayout {
+  const acTop: Point2D = { x: 180, y: 145 };
+  const acBot: Point2D = { x: 180, y: 310 };
+  const r1L: Point2D = { x: 330, y: 145 };
+  const r1R: Point2D = { x: 500, y: 145 };
+  const c1Top: Point2D = { x: 635, y: 145 };
+  const c1Bot: Point2D = { x: 635, y: 330 };
+  const gndY = 355;
+
+  const wires: SchematicWireDef[] = [
+    {
+      id: 's2-vin',
+      nodeId: 'v_in',
+      points: [acTop, r1L],
+      currentSourceId: 'R1',
+      currentSign: 1,
+      dotCount: 4,
+    },
+    {
+      id: 's2-vout',
+      nodeId: 'v_out',
+      points: [r1R, c1Top, { x: 810, y: 145 }],
+      currentSourceId: 'R1',
+      currentSign: 1,
+      dotCount: 4,
+    },
+    {
+      id: 's2-gnd',
+      nodeId: 'gnd',
+      points: [c1Bot, { x: 635, y: gndY }, { x: 180, y: gndY }, acBot],
+      currentSourceId: 'C1',
+      currentSign: 1,
+      dotCount: 5,
+    },
+  ];
+
+  const components: SchematicComponentPlacement[] = [
+    {
+      componentId: 'V_AC',
+      kind: 'ac_source',
+      p1: acTop,
+      p2: acBot,
+      center: midPoint(acTop, acBot),
+      orientation: 'vertical',
+      labelOffset: { x: -58, y: 0 },
+    },
+    {
+      componentId: 'R1',
+      kind: 'resistor',
+      p1: r1L,
+      p2: r1R,
+      center: midPoint(r1L, r1R),
+      orientation: 'horizontal',
+      labelOffset: { x: 0, y: -26 },
+    },
+    {
+      componentId: 'C1',
+      kind: 'capacitor',
+      p1: c1Top,
+      p2: c1Bot,
+      center: midPoint(c1Top, c1Bot),
+      orientation: 'vertical',
+      labelOffset: { x: 42, y: 0 },
+    },
+  ];
+
+  const nodes: NodeAnchorDef[] = [
+    { nodeId: 'v_out', label: 'TP2 (Vout)', shortTag: 'TP2', pos: { x: 810, y: 145 } },
+    { nodeId: 'v_in', label: 'TP1 (Vin)', shortTag: 'TP1', pos: { x: 255, y: 145 } },
+    { nodeId: 'gnd', label: 'GND Reference', shortTag: 'GND', pos: { x: 420, y: gndY } },
+  ];
+
+  return {
+    presetId: 'lab02-rc-lowpass',
+    viewBox: { width: 1000, height: 440 },
+    wires,
+    components,
+    nodes,
+    junctions: [c1Top, { x: 635, y: gndY }],
+    grounds: [{ pos: { x: 635, y: gndY } }],
+  };
+}
+
+// ============================================================================
+// LAB 03: LED CURRENT LIMITING SAFETY LAB
+// ============================================================================
+
+function buildLab03BreadboardLayout(): BreadboardLayout {
+  const r1Left = holePos('G', 16);
+  const r1Right = holePos('G', 26);
+
+  const ledAnode = holePos('H', 33);
+  const ledCathode = holePos('C', 33);
+
+  const capPos = holePos('H', 42);
+  const capNeg = holePos('C', 42);
+
+  const wires: BreadboardWireDef[] = [
+    {
+      id: 'w3-bench-vcc',
+      nodeId: 'vcc',
+      color: 'red',
+      isBenchLead: true,
+      segment: {
+        p0: { x: 0, y: 145 },
+        p1: { x: 62, y: 135 },
+        p2: { x: 95, y: 74 },
+        p3: railPos('top_pos', 4),
+      },
+      currentSourceId: 'V_PSU',
+      currentSign: 1,
+      dotCount: 4,
+    },
+    {
+      id: 'w3-bench-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      isBenchLead: true,
+      segment: {
+        p0: { x: 0, y: 245 },
+        p1: { x: 64, y: 295 },
+        p2: { x: 96, y: 394 },
+        p3: railPos('bot_neg', 4),
+      },
+      currentSourceId: 'V_PSU',
+      currentSign: -1,
+      dotCount: 4,
+    },
+    {
+      id: 'w3-rail-to-r1',
+      nodeId: 'vcc',
+      color: 'red',
+      segment: buildCurvedWireSegment(railPos('top_pos', 16), holePos('I', 16), -16),
+      currentSourceId: 'R1',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    {
+      id: 'w3-r1-to-led',
       nodeId: 'led_a',
       color: 'orange',
       segment: buildCurvedWireSegment(holePos('I', 26), holePos('I', 33), -24),
@@ -1009,9 +1412,8 @@ function buildLab01BreadboardLayout(): BreadboardLayout {
       currentSign: 1,
       dotCount: 3,
     },
-    // LED1 anode (col 33) -> C_DECOUP+ (col 42)
     {
-      id: 'w1-led-to-cap',
+      id: 'w3-led-to-cap',
       nodeId: 'led_a',
       color: 'blue',
       segment: buildCurvedWireSegment(holePos('I', 33), holePos('I', 42), -24),
@@ -1019,9 +1421,8 @@ function buildLab01BreadboardLayout(): BreadboardLayout {
       currentSign: 1,
       dotCount: 3,
     },
-    // LED1 cathode (col 33 row B) -> bot_neg GND rail
     {
-      id: 'w1-led-gnd',
+      id: 'w3-led-gnd',
       nodeId: 'gnd',
       color: 'black',
       segment: buildCurvedWireSegment(holePos('B', 33), railPos('bot_neg', 33), 16),
@@ -1029,9 +1430,8 @@ function buildLab01BreadboardLayout(): BreadboardLayout {
       currentSign: 1,
       dotCount: 2,
     },
-    // C_DECOUP- (col 42 row B) -> bot_neg GND rail
     {
-      id: 'w1-cap-gnd',
+      id: 'w3-cap-gnd',
       nodeId: 'gnd',
       color: 'black',
       segment: buildCurvedWireSegment(holePos('B', 42), railPos('bot_neg', 42), 16),
@@ -1039,9 +1439,8 @@ function buildLab01BreadboardLayout(): BreadboardLayout {
       currentSign: 1,
       dotCount: 2,
     },
-    // GND bottom return bus along bot_neg rail
     {
-      id: 'w1-gnd-return',
+      id: 'w3-gnd-return',
       nodeId: 'gnd',
       color: 'black',
       segment: buildCurvedWireSegment(railPos('bot_neg', 33), railPos('bot_neg', 8), 10),
@@ -1085,7 +1484,7 @@ function buildLab01BreadboardLayout(): BreadboardLayout {
   ];
 
   return {
-    presetId: 'lab01-psu-led',
+    presetId: 'lab03-led-safety',
     wires,
     components,
     nodes,
@@ -1093,7 +1492,7 @@ function buildLab01BreadboardLayout(): BreadboardLayout {
   };
 }
 
-function buildLab01SchematicLayout(): SchematicLayout {
+function buildLab03SchematicLayout(): SchematicLayout {
   const psuTop: Point2D = { x: 185, y: 150 };
   const psuBot: Point2D = { x: 185, y: 300 };
 
@@ -1110,7 +1509,7 @@ function buildLab01SchematicLayout(): SchematicLayout {
 
   const wires: SchematicWireDef[] = [
     {
-      id: 's1-vcc',
+      id: 's3-vcc',
       nodeId: 'vcc',
       points: [psuTop, r1L],
       currentSourceId: 'R1',
@@ -1118,7 +1517,7 @@ function buildLab01SchematicLayout(): SchematicLayout {
       dotCount: 4,
     },
     {
-      id: 's1-r1-led',
+      id: 's3-r1-led',
       nodeId: 'led_a',
       points: [r1R, ledTop],
       currentSourceId: 'R1',
@@ -1126,7 +1525,7 @@ function buildLab01SchematicLayout(): SchematicLayout {
       dotCount: 4,
     },
     {
-      id: 's1-led-cap',
+      id: 's3-led-cap',
       nodeId: 'led_a',
       points: [ledTop, capTop, { x: 830, y: 150 }],
       currentSourceId: 'C_DECOUP',
@@ -1134,7 +1533,7 @@ function buildLab01SchematicLayout(): SchematicLayout {
       dotCount: 3,
     },
     {
-      id: 's1-gnd-cap',
+      id: 's3-gnd-cap',
       nodeId: 'gnd',
       points: [capBot, { x: 755, y: gndY }, { x: 590, y: gndY }],
       currentSourceId: 'C_DECOUP',
@@ -1142,7 +1541,7 @@ function buildLab01SchematicLayout(): SchematicLayout {
       dotCount: 2,
     },
     {
-      id: 's1-gnd-main',
+      id: 's3-gnd-main',
       nodeId: 'gnd',
       points: [ledBot, { x: 590, y: gndY }, { x: 185, y: gndY }, psuBot],
       currentSourceId: 'LED1',
@@ -1197,7 +1596,7 @@ function buildLab01SchematicLayout(): SchematicLayout {
   ];
 
   return {
-    presetId: 'lab01-psu-led',
+    presetId: 'lab03-led-safety',
     viewBox: { width: 1000, height: 440 },
     wires,
     components,
@@ -1207,22 +1606,1371 @@ function buildLab01SchematicLayout(): SchematicLayout {
   };
 }
 
+// ============================================================================
+// LAB 06: SINGLE-PHASE STEP-DOWN TRANSFORMER LAB
+// ============================================================================
+
+function buildLab06BreadboardLayout(): BreadboardLayout {
+  const t1Left = holePos('G', 20);
+  const t1Right = holePos('G', 31);
+  const t1Center = midPoint(holePos('F', 20), holePos('E', 31));
+
+  const rLoadLeft = holePos('G', 39);
+  const rLoadRight = holePos('G', 50);
+
+  const wires: BreadboardWireDef[] = [
+    {
+      id: 'w6-bench-pri',
+      nodeId: 'v_pri',
+      color: 'yellow',
+      isBenchLead: true,
+      segment: {
+        p0: { x: 0, y: 180 },
+        p1: { x: 64, y: 165 },
+        p2: { x: 96, y: 74 },
+        p3: railPos('top_pos', 4),
+      },
+      currentSourceId: 'V_AC',
+      currentSign: 1,
+      dotCount: 4,
+    },
+    {
+      id: 'w6-bench-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      isBenchLead: true,
+      segment: {
+        p0: { x: 0, y: 245 },
+        p1: { x: 66, y: 295 },
+        p2: { x: 98, y: 394 },
+        p3: railPos('bot_neg', 4),
+      },
+      currentSourceId: 'V_AC',
+      currentSign: -1,
+      dotCount: 4,
+    },
+    {
+      id: 'w6-pri-in',
+      nodeId: 'v_pri',
+      color: 'yellow',
+      segment: buildCurvedWireSegment(railPos('top_pos', 20), holePos('I', 20), -18),
+      currentSourceId: 'T1',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    {
+      id: 'w6-pri-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(holePos('C', 20), railPos('bot_neg', 20), 16),
+      currentSourceId: 'T1',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 'w6-sec-out',
+      nodeId: 'v_sec',
+      color: 'cyan',
+      segment: buildCurvedWireSegment(holePos('I', 31), holePos('I', 39), -24),
+      currentSourceId: 'R_LOAD',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    {
+      id: 'w6-sec-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(holePos('C', 31), railPos('bot_neg', 31), 16),
+      currentSourceId: 'R_LOAD',
+      currentSign: -1,
+      dotCount: 2,
+    },
+    {
+      id: 'w6-rload-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(holePos('F', 50), railPos('bot_neg', 50), 18),
+      currentSourceId: 'R_LOAD',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    {
+      id: 'w6-gnd-return',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(railPos('bot_neg', 50), railPos('bot_neg', 8), 10),
+      currentSourceId: 'R_LOAD',
+      currentSign: 1,
+      dotCount: 5,
+    },
+  ];
+
+  const components: BreadboardComponentPlacement[] = [
+    {
+      componentId: 'T1',
+      kind: 'transformer',
+      p1: t1Left,
+      p2: t1Right,
+      center: t1Center,
+      partCode: '2:1 E-I',
+      labelOffset: { x: 0, y: -56 },
+    },
+    {
+      componentId: 'R_LOAD',
+      kind: 'resistor',
+      p1: rLoadLeft,
+      p2: rLoadRight,
+      center: midPoint(rLoadLeft, rLoadRight),
+      labelOffset: { x: 0, y: -30 },
+    },
+  ];
+
+  const nodes: NodeAnchorDef[] = [
+    { nodeId: 'v_sec', label: 'TP2 (Secondary Vs)', shortTag: 'TP2', pos: holePos('J', 39) },
+    { nodeId: 'v_pri', label: 'TP1 (Primary Vp)', shortTag: 'TP1', pos: railPos('top_pos', 20) },
+    { nodeId: 'gnd', label: 'GND Reference', shortTag: 'GND', pos: railPos('bot_neg', 35) },
+  ];
+
+  return {
+    presetId: 'lab06-stepdown-transformer',
+    wires,
+    components,
+    nodes,
+    hybridJunctions: [t1Left, t1Right, rLoadLeft, rLoadRight],
+  };
+}
+
+function buildLab06SchematicLayout(): SchematicLayout {
+  const acTop: Point2D = { x: 155, y: 140 };
+  const acBot: Point2D = { x: 155, y: 310 };
+  const txP1: Point2D = { x: 390, y: 140 };
+  const txS1: Point2D = { x: 560, y: 140 };
+  const rTop: Point2D = { x: 750, y: 140 };
+  const rBot: Point2D = { x: 750, y: 310 };
+  const gndY = 350;
+
+  const wires: SchematicWireDef[] = [
+    {
+      id: 's6-pri-top',
+      nodeId: 'v_pri',
+      points: [acTop, txP1],
+      currentSourceId: 'T1',
+      currentSign: 1,
+      dotCount: 4,
+    },
+    {
+      id: 's6-pri-bot',
+      nodeId: 'gnd',
+      points: [{ x: 390, y: 310 }, { x: 390, y: gndY }, { x: 155, y: gndY }, acBot],
+      currentSourceId: 'T1',
+      currentSign: 1,
+      dotCount: 4,
+    },
+    {
+      id: 's6-sec-top',
+      nodeId: 'v_sec',
+      points: [txS1, rTop, { x: 845, y: 140 }],
+      currentSourceId: 'R_LOAD',
+      currentSign: 1,
+      dotCount: 4,
+    },
+    {
+      id: 's6-sec-bot',
+      nodeId: 'gnd',
+      points: [rBot, { x: 750, y: gndY }, { x: 560, y: gndY }, { x: 560, y: 310 }],
+      currentSourceId: 'R_LOAD',
+      currentSign: 1,
+      dotCount: 4,
+    },
+    {
+      id: 's6-gnd-tie',
+      nodeId: 'gnd',
+      points: [{ x: 390, y: gndY }, { x: 560, y: gndY }],
+      dotCount: 2,
+    },
+  ];
+
+  const components: SchematicComponentPlacement[] = [
+    {
+      componentId: 'V_AC',
+      kind: 'ac_source',
+      p1: acTop,
+      p2: acBot,
+      center: midPoint(acTop, acBot),
+      orientation: 'vertical',
+      labelOffset: { x: -58, y: 0 },
+    },
+    {
+      componentId: 'T1',
+      kind: 'transformer',
+      p1: txP1,
+      p2: { x: 560, y: 310 },
+      center: { x: 475, y: 225 },
+      labelOffset: { x: 0, y: -102 },
+    },
+    {
+      componentId: 'R_LOAD',
+      kind: 'resistor',
+      p1: rTop,
+      p2: rBot,
+      center: midPoint(rTop, rBot),
+      orientation: 'vertical',
+      labelOffset: { x: 46, y: 0 },
+    },
+  ];
+
+  const nodes: NodeAnchorDef[] = [
+    { nodeId: 'v_sec', label: 'TP2 (Secondary Vs)', shortTag: 'TP2', pos: { x: 845, y: 140 } },
+    { nodeId: 'v_pri', label: 'TP1 (Primary Vp)', shortTag: 'TP1', pos: { x: 270, y: 140 } },
+    { nodeId: 'gnd', label: 'GND Reference', shortTag: 'GND', pos: { x: 475, y: gndY } },
+  ];
+
+  return {
+    presetId: 'lab06-stepdown-transformer',
+    viewBox: { width: 1000, height: 440 },
+    wires,
+    components,
+    nodes,
+    junctions: [rTop, { x: 390, y: gndY }, { x: 560, y: gndY }],
+    grounds: [{ pos: { x: 475, y: gndY } }],
+  };
+}
+
+// ============================================================================
+// LAB 07: RELAY-CONTROLLED DC MOTOR DRIVER
+// ============================================================================
+
+function buildLab07BreadboardLayout(): BreadboardLayout {
+  const swLeft = holePos('G', 10);
+  const swRight = holePos('G', 16);
+
+  const relayLeft = holePos('F', 22);
+  const relayRight = holePos('E', 30);
+  const relayCenter = midPoint(relayLeft, relayRight);
+
+  const rNcLeft = holePos('B', 21);
+  const rNcRight = holePos('B', 30);
+
+  const dFlyAnode = holePos('C', 37);
+  const dFlyCathode = holePos('H', 37);
+
+  const motorPos = holePos('H', 47);
+  const motorNeg = holePos('C', 47);
+
+  const wires: BreadboardWireDef[] = [
+    {
+      id: 'w7-bench-vcc',
+      nodeId: 'vcc',
+      color: 'red',
+      isBenchLead: true,
+      segment: {
+        p0: { x: 0, y: 140 },
+        p1: { x: 64, y: 128 },
+        p2: { x: 96, y: 74 },
+        p3: railPos('top_pos', 4),
+      },
+      currentSourceId: 'V_PSU',
+      currentSign: 1,
+      dotCount: 4,
+    },
+    {
+      id: 'w7-bench-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      isBenchLead: true,
+      segment: {
+        p0: { x: 0, y: 260 },
+        p1: { x: 64, y: 310 },
+        p2: { x: 98, y: 394 },
+        p3: railPos('bot_neg', 4),
+      },
+      currentSourceId: 'V_PSU',
+      currentSign: -1,
+      dotCount: 4,
+    },
+    // VCC to SW1
+    {
+      id: 'w7-vcc-sw',
+      nodeId: 'vcc',
+      color: 'red',
+      segment: buildCurvedWireSegment(railPos('top_pos', 10), holePos('I', 10), -14),
+      currentSourceId: 'SW1',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // SW1 to Relay Coil A
+    {
+      id: 'w7-sw-coil',
+      nodeId: 'v_coil',
+      color: 'yellow',
+      segment: buildCurvedWireSegment(holePos('I', 16), holePos('I', 22), -20),
+      currentSourceId: 'K1',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    // VCC to Relay COM
+    {
+      id: 'w7-vcc-com',
+      nodeId: 'vcc',
+      color: 'red',
+      segment: buildCurvedWireSegment(railPos('top_pos', 26), holePos('I', 26), -14),
+      currentSourceId: 'M1',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    // Relay Coil B to GND
+    {
+      id: 'w7-coil-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(holePos('D', 22), railPos('bot_neg', 18), 16),
+      currentSourceId: 'K1',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // Relay NC to R_NC
+    {
+      id: 'w7-nc-rnc',
+      nodeId: 'v_nc',
+      color: 'orange',
+      segment: buildCurvedWireSegment(holePos('D', 26), holePos('C', 21), 14),
+      currentSourceId: 'R_NC',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // R_NC right to GND
+    {
+      id: 'w7-rnc-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(holePos('A', 30), railPos('bot_neg', 30), 12),
+      currentSourceId: 'R_NC',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // Relay NO -> D_FLY cathode -> Motor+
+    {
+      id: 'w7-no-dfly',
+      nodeId: 'v_motor',
+      color: 'cyan',
+      segment: buildCurvedWireSegment(holePos('I', 30), holePos('I', 37), -22),
+      currentSourceId: 'M1',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    {
+      id: 'w7-dfly-motor',
+      nodeId: 'v_motor',
+      color: 'cyan',
+      segment: buildCurvedWireSegment(holePos('I', 37), holePos('I', 47), -24),
+      currentSourceId: 'M1',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    // D_FLY anode & Motor- to GND
+    {
+      id: 'w7-dfly-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(holePos('B', 37), railPos('bot_neg', 37), 16),
+      currentSourceId: 'D_FLY',
+      currentSign: -1,
+      dotCount: 2,
+    },
+    {
+      id: 'w7-motor-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(holePos('B', 47), railPos('bot_neg', 47), 16),
+      currentSourceId: 'M1',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    {
+      id: 'w7-gnd-return',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(railPos('bot_neg', 47), railPos('bot_neg', 8), 10),
+      currentSourceId: 'M1',
+      currentSign: 1,
+      dotCount: 5,
+    },
+  ];
+
+  const components: BreadboardComponentPlacement[] = [
+    {
+      componentId: 'SW1',
+      kind: 'switch',
+      p1: swLeft,
+      p2: swRight,
+      center: midPoint(swLeft, swRight),
+      labelOffset: { x: 0, y: -32 },
+    },
+    {
+      componentId: 'K1',
+      kind: 'relay',
+      p1: relayLeft,
+      p2: relayRight,
+      center: relayCenter,
+      partCode: 'SPDT 100Ω',
+      labelOffset: { x: 0, y: -48 },
+    },
+    {
+      componentId: 'R_NC',
+      kind: 'resistor',
+      p1: rNcLeft,
+      p2: rNcRight,
+      center: midPoint(rNcLeft, rNcRight),
+      labelOffset: { x: 0, y: 26 },
+    },
+    {
+      componentId: 'D_FLY',
+      kind: 'diode',
+      p1: dFlyAnode,
+      p2: dFlyCathode,
+      center: midPoint(dFlyAnode, dFlyCathode),
+      partCode: '1N4007',
+      labelOffset: { x: 32, y: 0 },
+    },
+    {
+      componentId: 'M1',
+      kind: 'dc_motor',
+      p1: motorPos,
+      p2: motorNeg,
+      center: midPoint(motorPos, motorNeg),
+      partCode: 'DC MOTOR',
+      labelOffset: { x: 0, y: -62 },
+    },
+  ];
+
+  const nodes: NodeAnchorDef[] = [
+    { nodeId: 'v_motor', label: 'TP2 (Motor+)', shortTag: 'TP2', pos: holePos('J', 42) },
+    { nodeId: 'v_coil', label: 'TP1 (Relay Coil)', shortTag: 'TP1', pos: holePos('J', 19) },
+    { nodeId: 'vcc', label: 'VCC (PSU+)', shortTag: 'VCC', pos: railPos('top_pos', 18) },
+    { nodeId: 'v_nc', label: 'NC Standby', shortTag: 'NC', pos: holePos('C', 21) },
+    { nodeId: 'gnd', label: 'GND Reference', shortTag: 'GND', pos: railPos('bot_neg', 26) },
+  ];
+
+  return {
+    presetId: 'lab07-relay-motor',
+    wires,
+    components,
+    nodes,
+    hybridJunctions: [swLeft, swRight, relayCenter, dFlyCathode, motorPos],
+  };
+}
+
+function buildLab07SchematicLayout(): SchematicLayout {
+  const psuTop: Point2D = { x: 110, y: 120 };
+  const psuBot: Point2D = { x: 110, y: 310 };
+  const swL: Point2D = { x: 205, y: 195 };
+  const swR: Point2D = { x: 300, y: 195 };
+  const relayP1: Point2D = { x: 375, y: 195 };
+  const relayP2: Point2D = { x: 545, y: 195 };
+  const rNcTop: Point2D = { x: 590, y: 265 };
+  const rNcBot: Point2D = { x: 590, y: 345 };
+  const dFlyBot: Point2D = { x: 695, y: 345 };
+  const dFlyTop: Point2D = { x: 695, y: 165 };
+  const mTop: Point2D = { x: 835, y: 165 };
+  const mBot: Point2D = { x: 835, y: 345 };
+  const gndY = 365;
+
+  const wires: SchematicWireDef[] = [
+    // +VCC top rail feeding both SW1 and Relay COM
+    {
+      id: 's7-vcc-top',
+      nodeId: 'vcc',
+      points: [psuTop, { x: 465, y: 120 }, { x: 465, y: 155 }],
+      currentSourceId: 'M1',
+      currentSign: 1,
+      dotCount: 4,
+    },
+    {
+      id: 's7-vcc-sw',
+      nodeId: 'vcc',
+      points: [{ x: 165, y: 120 }, { x: 165, y: 195 }, swL],
+      currentSourceId: 'SW1',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    // SW1 to Relay Coil A
+    {
+      id: 's7-sw-coil',
+      nodeId: 'v_coil',
+      points: [swR, relayP1],
+      currentSourceId: 'K1',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    // Relay Coil B to GND
+    {
+      id: 's7-coil-gnd',
+      nodeId: 'gnd',
+      points: [{ x: 405, y: 295 }, { x: 405, y: gndY }],
+      currentSourceId: 'K1',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // Relay NC to R_NC
+    {
+      id: 's7-nc',
+      nodeId: 'v_nc',
+      points: [{ x: 545, y: 235 }, { x: 590, y: 235 }, rNcTop],
+      currentSourceId: 'R_NC',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // Relay NO to D_FLY & Motor
+    {
+      id: 's7-motor-bus',
+      nodeId: 'v_motor',
+      points: [{ x: 545, y: 165 }, dFlyTop, mTop, { x: 905, y: 165 }],
+      currentSourceId: 'M1',
+      currentSign: 1,
+      dotCount: 5,
+    },
+    // Main GND bus
+    {
+      id: 's7-gnd-bus',
+      nodeId: 'gnd',
+      points: [mBot, { x: 835, y: gndY }, { x: 110, y: gndY }, psuBot],
+      currentSourceId: 'M1',
+      currentSign: 1,
+      dotCount: 6,
+    },
+    {
+      id: 's7-rnc-gnd',
+      nodeId: 'gnd',
+      points: [rNcBot, { x: 590, y: gndY }],
+      currentSourceId: 'R_NC',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 's7-dfly-gnd',
+      nodeId: 'gnd',
+      points: [dFlyBot, { x: 695, y: gndY }],
+      currentSourceId: 'D_FLY',
+      currentSign: -1,
+      dotCount: 2,
+    },
+  ];
+
+  const components: SchematicComponentPlacement[] = [
+    {
+      componentId: 'V_PSU',
+      kind: 'dc_source',
+      p1: psuTop,
+      p2: psuBot,
+      center: midPoint(psuTop, psuBot),
+      orientation: 'vertical',
+      labelOffset: { x: -48, y: 0 },
+    },
+    {
+      componentId: 'SW1',
+      kind: 'switch',
+      p1: swL,
+      p2: swR,
+      center: midPoint(swL, swR),
+      orientation: 'horizontal',
+      labelOffset: { x: 0, y: -26 },
+    },
+    {
+      componentId: 'K1',
+      kind: 'relay',
+      p1: relayP1,
+      p2: relayP2,
+      center: { x: 460, y: 215 },
+      labelOffset: { x: 0, y: -76 },
+    },
+    {
+      componentId: 'R_NC',
+      kind: 'resistor',
+      p1: rNcTop,
+      p2: rNcBot,
+      center: midPoint(rNcTop, rNcBot),
+      orientation: 'vertical',
+      labelOffset: { x: -42, y: 0 },
+    },
+    {
+      componentId: 'D_FLY',
+      kind: 'diode',
+      p1: dFlyBot,
+      p2: dFlyTop,
+      center: midPoint(dFlyBot, dFlyTop),
+      orientation: 'vertical',
+      labelOffset: { x: -34, y: 0 },
+    },
+    {
+      componentId: 'M1',
+      kind: 'dc_motor',
+      p1: mTop,
+      p2: mBot,
+      center: midPoint(mTop, mBot),
+      orientation: 'vertical',
+      labelOffset: { x: 52, y: 0 },
+    },
+  ];
+
+  const nodes: NodeAnchorDef[] = [
+    { nodeId: 'v_motor', label: 'TP2 (Motor+)', shortTag: 'TP2', pos: { x: 905, y: 165 } },
+    { nodeId: 'v_coil', label: 'TP1 (Relay Coil)', shortTag: 'TP1', pos: { x: 335, y: 195 } },
+    { nodeId: 'vcc', label: 'VCC (PSU+)', shortTag: 'VCC', pos: { x: 280, y: 120 } },
+    { nodeId: 'v_nc', label: 'NC Standby', shortTag: 'NC', pos: { x: 590, y: 235 } },
+    { nodeId: 'gnd', label: 'GND Reference', shortTag: 'GND', pos: { x: 480, y: gndY } },
+  ];
+
+  return {
+    presetId: 'lab07-relay-motor',
+    viewBox: { width: 1000, height: 440 },
+    wires,
+    components,
+    nodes,
+    junctions: [
+      { x: 165, y: 120 },
+      dFlyTop,
+      mTop,
+      { x: 405, y: gndY },
+      { x: 590, y: gndY },
+      { x: 695, y: gndY },
+    ],
+    grounds: [{ pos: { x: 405, y: gndY } }],
+  };
+}
+
+// ============================================================================
+// LAB 08: SENSOR-TO-MCU SIGNAL CONDITIONING CHAIN
+// ============================================================================
+
+function buildLab08BreadboardLayout(): BreadboardLayout {
+  // Stage 1: Wheatstone Bridge (cols 7..20)
+  const rB1L = holePos('I', 7);
+  const rB1R = holePos('I', 13);
+  const rB2L = holePos('C', 7);
+  const rB2R = holePos('C', 13);
+
+  const rB3L = holePos('I', 15);
+  const rB3R = holePos('I', 21);
+  const rSensL = holePos('C', 15);
+  const rSensR = holePos('C', 21);
+
+  // Stage 2: Difference / Gain Op-Amp (cols 23..39)
+  const rD1L = holePos('G', 22);
+  const rD1R = holePos('G', 28);
+  const rD2L = holePos('D', 22);
+  const rD2R = holePos('D', 28);
+
+  const dipStartCol = 30;
+  const dipCenter = midPoint(holePos('F', dipStartCol), holePos('E', dipStartCol + 3));
+
+  const rF1L = holePos('J', 29);
+  const rF1R = holePos('J', 38);
+  const rG2L = holePos('B', 29);
+  const rG2R = holePos('B', 38);
+
+  // Stage 3: Anti-Aliasing RC Filter & 3.3V Clamp Diode (cols 40..55)
+  const rLpfL = holePos('G', 40);
+  const rLpfR = holePos('G', 46);
+  const cLpfPos = holePos('H', 49);
+  const cLpfNeg = holePos('C', 49);
+  const dClampAnode = holePos('H', 54);
+  const dClampCathode = holePos('C', 54);
+
+  const wires: BreadboardWireDef[] = [
+    {
+      id: 'w8-bench-vcc',
+      nodeId: 'vcc',
+      color: 'red',
+      isBenchLead: true,
+      segment: {
+        p0: { x: 0, y: 125 },
+        p1: { x: 62, y: 115 },
+        p2: { x: 96, y: 74 },
+        p3: railPos('top_pos', 4),
+      },
+      currentSourceId: 'V_PSU',
+      currentSign: 1,
+      dotCount: 4,
+    },
+    {
+      id: 'w8-bench-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      isBenchLead: true,
+      segment: {
+        p0: { x: 0, y: 290 },
+        p1: { x: 64, y: 330 },
+        p2: { x: 96, y: 394 },
+        p3: railPos('bot_neg', 4),
+      },
+      currentSourceId: 'V_PSU',
+      currentSign: -1,
+      dotCount: 4,
+    },
+    // Bridge VCC taps
+    {
+      id: 'w8-vcc-rb1',
+      nodeId: 'vcc',
+      color: 'red',
+      segment: buildCurvedWireSegment(railPos('top_pos', 7), holePos('J', 7), -12),
+      currentSourceId: 'R_B1',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 'w8-vcc-rb3',
+      nodeId: 'vcc',
+      color: 'red',
+      segment: buildCurvedWireSegment(railPos('top_pos', 15), holePos('J', 15), -12),
+      currentSourceId: 'R_B3',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // Bridge mid-nodes across trench (v_ref col 13, v_sens col 21)
+    {
+      id: 'w8-vref-trench',
+      nodeId: 'v_ref',
+      color: 'orange',
+      segment: buildCurvedWireSegment(holePos('H', 13), holePos('D', 13), -8),
+      currentSourceId: 'R_B2',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 'w8-vsens-trench',
+      nodeId: 'v_sens',
+      color: 'yellow',
+      segment: buildCurvedWireSegment(holePos('H', 21), holePos('D', 21), -8),
+      currentSourceId: 'R_SENS',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // Bridge GND returns
+    {
+      id: 'w8-rb2-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(holePos('B', 7), railPos('bot_neg', 7), 12),
+      currentSourceId: 'R_B2',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 'w8-rsens-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(holePos('B', 15), railPos('bot_neg', 15), 12),
+      currentSourceId: 'R_SENS',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // Bridge -> Diff Amp inputs
+    {
+      id: 'w8-vref-rd1',
+      nodeId: 'v_ref',
+      color: 'orange',
+      segment: buildCurvedWireSegment(holePos('G', 13), holePos('H', 22), -18),
+      currentSourceId: 'R_D1',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 'w8-vsens-rd2',
+      nodeId: 'v_sens',
+      color: 'yellow',
+      segment: buildCurvedWireSegment(holePos('E', 21), holePos('E', 22), 10),
+      currentSourceId: 'R_D2',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // Diff amp input resistors -> U1 pins
+    {
+      id: 'w8-rd1-u1',
+      nodeId: 'v_inv',
+      color: 'orange',
+      segment: buildCurvedWireSegment(holePos('H', 28), holePos('G', 31), -14),
+      currentSourceId: 'R_F1',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 'w8-rd2-u1',
+      nodeId: 'v_noninv',
+      color: 'yellow',
+      segment: buildCurvedWireSegment(holePos('C', 28), holePos('D', 31), 14),
+      currentSourceId: 'R_G2',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // R_G2 right -> GND
+    {
+      id: 'w8-rg2-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(holePos('A', 38), railPos('bot_neg', 38), 12),
+      currentSourceId: 'R_G2',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // U1 Out -> R_F1 right & R_LPF left
+    {
+      id: 'w8-u1-out',
+      nodeId: 'v_amp',
+      color: 'green',
+      segment: buildCurvedWireSegment(holePos('G', 33), holePos('H', 38), -18),
+      currentSourceId: 'R_LPF',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 'w8-vamp-lpf',
+      nodeId: 'v_amp',
+      color: 'green',
+      segment: buildCurvedWireSegment(holePos('H', 38), holePos('H', 40), -12),
+      currentSourceId: 'R_LPF',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // R_LPF right -> C_LPF+ -> D_CLAMP anode (v_adc)
+    {
+      id: 'w8-lpf-cap',
+      nodeId: 'v_adc',
+      color: 'cyan',
+      segment: buildCurvedWireSegment(holePos('I', 46), holePos('I', 49), -16),
+      currentSourceId: 'R_LPF',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 'w8-cap-clamp',
+      nodeId: 'v_adc',
+      color: 'cyan',
+      segment: buildCurvedWireSegment(holePos('I', 49), holePos('I', 54), -18),
+      currentSourceId: 'D_CLAMP',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // C_LPF- to GND
+    {
+      id: 'w8-clpf-gnd',
+      nodeId: 'gnd',
+      color: 'black',
+      segment: buildCurvedWireSegment(holePos('B', 49), railPos('bot_neg', 49), 16),
+      currentSourceId: 'C_LPF',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // D_CLAMP cathode to top_neg (2.6V clamp reference bus)
+    {
+      id: 'w8-clamp-ref',
+      nodeId: 'v_clamp_ref',
+      color: 'blue',
+      segment: buildCurvedWireSegment(holePos('B', 54), railPos('bot_pos', 54), 14),
+      currentSourceId: 'D_CLAMP',
+      currentSign: 1,
+      dotCount: 2,
+    },
+  ];
+
+  const components: BreadboardComponentPlacement[] = [
+    {
+      componentId: 'R_B1',
+      kind: 'resistor',
+      p1: rB1L,
+      p2: rB1R,
+      center: midPoint(rB1L, rB1R),
+      labelOffset: { x: 0, y: -22 },
+    },
+    {
+      componentId: 'R_B2',
+      kind: 'resistor',
+      p1: rB2L,
+      p2: rB2R,
+      center: midPoint(rB2L, rB2R),
+      labelOffset: { x: 0, y: 24 },
+    },
+    {
+      componentId: 'R_B3',
+      kind: 'resistor',
+      p1: rB3L,
+      p2: rB3R,
+      center: midPoint(rB3L, rB3R),
+      labelOffset: { x: 0, y: -22 },
+    },
+    {
+      componentId: 'R_SENS',
+      kind: 'resistor',
+      p1: rSensL,
+      p2: rSensR,
+      center: midPoint(rSensL, rSensR),
+      labelOffset: { x: 0, y: 24 },
+    },
+    {
+      componentId: 'R_D1',
+      kind: 'resistor',
+      p1: rD1L,
+      p2: rD1R,
+      center: midPoint(rD1L, rD1R),
+      labelOffset: { x: 0, y: -22 },
+    },
+    {
+      componentId: 'R_D2',
+      kind: 'resistor',
+      p1: rD2L,
+      p2: rD2R,
+      center: midPoint(rD2L, rD2R),
+      labelOffset: { x: 0, y: 24 },
+    },
+    {
+      componentId: 'U1',
+      kind: 'dip8',
+      p1: holePos('F', dipStartCol),
+      p2: holePos('E', dipStartCol + 3),
+      center: dipCenter,
+      partCode: 'DIFF AMP',
+      dipStartCol,
+      labelOffset: { x: 0, y: 38 },
+    },
+    {
+      componentId: 'R_F1',
+      kind: 'resistor',
+      p1: rF1L,
+      p2: rF1R,
+      center: midPoint(rF1L, rF1R),
+      labelOffset: { x: 0, y: -22 },
+    },
+    {
+      componentId: 'R_G2',
+      kind: 'resistor',
+      p1: rG2L,
+      p2: rG2R,
+      center: midPoint(rG2L, rG2R),
+      labelOffset: { x: 0, y: 24 },
+    },
+    {
+      componentId: 'R_LPF',
+      kind: 'resistor',
+      p1: rLpfL,
+      p2: rLpfR,
+      center: midPoint(rLpfL, rLpfR),
+      labelOffset: { x: 0, y: -24 },
+    },
+    {
+      componentId: 'C_LPF',
+      kind: 'capacitor',
+      p1: cLpfPos,
+      p2: cLpfNeg,
+      center: midPoint(cLpfPos, cLpfNeg),
+      labelOffset: { x: 0, y: -54 },
+    },
+    {
+      componentId: 'D_CLAMP',
+      kind: 'diode',
+      p1: dClampAnode,
+      p2: dClampCathode,
+      center: midPoint(dClampAnode, dClampCathode),
+      partCode: '3.3V',
+      labelOffset: { x: 28, y: 0 },
+    },
+  ];
+
+  const nodes: NodeAnchorDef[] = [
+    { nodeId: 'v_adc', label: 'TP2 (V_ADC)', shortTag: 'ADC', pos: holePos('J', 54) },
+    { nodeId: 'v_sens', label: 'TP1 (V_sens)', shortTag: 'TP1', pos: holePos('F', 21) },
+    { nodeId: 'v_ref', label: 'Bridge Ref', shortTag: 'Vref', pos: holePos('F', 13) },
+    { nodeId: 'v_amp', label: 'Amp Out', shortTag: 'Vamp', pos: holePos('F', 40) },
+    { nodeId: 'vcc', label: '+5V Rail', shortTag: '+5V', pos: railPos('top_pos', 24) },
+    { nodeId: 'gnd', label: 'GND Reference', shortTag: 'GND', pos: railPos('bot_neg', 26) },
+  ];
+
+  return {
+    presetId: 'lab08-sensor-mcu',
+    wires,
+    components,
+    nodes,
+    hybridJunctions: [rB1R, rB3R, dipCenter, rLpfR, cLpfPos, dClampAnode],
+  };
+}
+
+function buildLab08SchematicLayout(): SchematicLayout {
+  const gndY = 380;
+  const vccY = 72;
+
+  const psuTop: Point2D = { x: 82, y: 155 };
+  const psuBot: Point2D = { x: 82, y: 295 };
+
+  // Wheatstone Bridge columns
+  const b1Top: Point2D = { x: 175, y: 95 };
+  const b1Bot: Point2D = { x: 175, y: 195 };
+  const b2Top: Point2D = { x: 175, y: 235 };
+  const b2Bot: Point2D = { x: 175, y: 345 };
+
+  const b3Top: Point2D = { x: 270, y: 95 };
+  const b3Bot: Point2D = { x: 270, y: 195 };
+  const rsTop: Point2D = { x: 270, y: 235 };
+  const rsBot: Point2D = { x: 270, y: 345 };
+
+  // Difference Amplifier
+  const rd1L: Point2D = { x: 345, y: 175 };
+  const rd1R: Point2D = { x: 430, y: 175 };
+  const rd2L: Point2D = { x: 345, y: 255 };
+  const rd2R: Point2D = { x: 430, y: 255 };
+
+  const rfL: Point2D = { x: 468, y: 92 };
+  const rfR: Point2D = { x: 580, y: 92 };
+
+  const rgTop: Point2D = { x: 455, y: 275 };
+  const rgBot: Point2D = { x: 455, y: 360 };
+
+  const opInv: Point2D = { x: 475, y: 175 };
+  const opNonInv: Point2D = { x: 475, y: 255 };
+  const opOut: Point2D = { x: 585, y: 215 };
+
+  // RC LPF + 3.3V Clamp Diode
+  const lpfL: Point2D = { x: 645, y: 215 };
+  const lpfR: Point2D = { x: 740, y: 215 };
+  const cTop: Point2D = { x: 790, y: 215 };
+  const cBot: Point2D = { x: 790, y: 355 };
+  const clampBot: Point2D = { x: 870, y: 215 };
+  const clampTop: Point2D = { x: 870, y: 112 };
+
+  const wires: SchematicWireDef[] = [
+    // +5V excitation rail to bridge top
+    {
+      id: 's8-vcc',
+      nodeId: 'vcc',
+      points: [psuTop, { x: 82, y: vccY }, { x: 270, y: vccY }, b3Top],
+      currentSourceId: 'V_PSU',
+      currentSign: 1,
+      dotCount: 4,
+    },
+    {
+      id: 's8-vcc-b1',
+      nodeId: 'vcc',
+      points: [{ x: 175, y: vccY }, b1Top],
+      currentSourceId: 'R_B1',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // Bridge reference node v_ref
+    {
+      id: 's8-vref',
+      nodeId: 'v_ref',
+      points: [b1Bot, b2Top],
+      currentSourceId: 'R_B2',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 's8-vref-rd1',
+      nodeId: 'v_ref',
+      points: [{ x: 175, y: 210 }, { x: 218, y: 210 }, { x: 218, y: 175 }, rd1L],
+      currentSourceId: 'R_D1',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    // Bridge sensor node v_sens
+    {
+      id: 's8-vsens',
+      nodeId: 'v_sens',
+      points: [b3Bot, rsTop],
+      currentSourceId: 'R_SENS',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 's8-vsens-rd2',
+      nodeId: 'v_sens',
+      points: [{ x: 270, y: 215 }, { x: 312, y: 215 }, { x: 312, y: 255 }, rd2L],
+      currentSourceId: 'R_D2',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    // Diff amp internal wiring
+    {
+      id: 's8-inv',
+      nodeId: 'v_inv',
+      points: [rd1R, opInv],
+      currentSourceId: 'R_D1',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 's8-rf-l',
+      nodeId: 'v_inv',
+      points: [{ x: 452, y: 175 }, { x: 452, y: 92 }, rfL],
+      currentSourceId: 'R_F1',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 's8-rf-r',
+      nodeId: 'v_amp',
+      points: [rfR, { x: 615, y: 92 }, { x: 615, y: 215 }],
+      currentSourceId: 'R_F1',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 's8-noninv',
+      nodeId: 'v_noninv',
+      points: [rd2R, opNonInv],
+      currentSourceId: 'R_D2',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 's8-rg-top',
+      nodeId: 'v_noninv',
+      points: [{ x: 455, y: 255 }, rgTop],
+      currentSourceId: 'R_G2',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // Op-Amp Out -> LPF
+    {
+      id: 's8-vamp',
+      nodeId: 'v_amp',
+      points: [opOut, { x: 615, y: 215 }, lpfL],
+      currentSourceId: 'R_LPF',
+      currentSign: 1,
+      dotCount: 3,
+    },
+    // LPF -> C_LPF -> D_CLAMP -> ADC
+    {
+      id: 's8-vadc',
+      nodeId: 'v_adc',
+      points: [lpfR, cTop, clampBot, { x: 938, y: 215 }],
+      currentSourceId: 'R_LPF',
+      currentSign: 1,
+      dotCount: 4,
+    },
+    // Clamp reference rail (2.6V -> clamps at 3.3V)
+    {
+      id: 's8-clamp-rail',
+      nodeId: 'v_clamp_ref',
+      points: [clampTop, { x: 870, y: 88 }, { x: 935, y: 88 }],
+      currentSourceId: 'D_CLAMP',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    // GND return bus
+    {
+      id: 's8-gnd-main',
+      nodeId: 'gnd',
+      points: [cBot, { x: 790, y: gndY }, { x: 82, y: gndY }, psuBot],
+      currentSourceId: 'V_PSU',
+      currentSign: -1,
+      dotCount: 6,
+    },
+    {
+      id: 's8-gnd-b2',
+      nodeId: 'gnd',
+      points: [b2Bot, { x: 175, y: gndY }],
+      currentSourceId: 'R_B2',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 's8-gnd-rs',
+      nodeId: 'gnd',
+      points: [rsBot, { x: 270, y: gndY }],
+      currentSourceId: 'R_SENS',
+      currentSign: 1,
+      dotCount: 2,
+    },
+    {
+      id: 's8-gnd-rg',
+      nodeId: 'gnd',
+      points: [rgBot, { x: 455, y: gndY }],
+      currentSourceId: 'R_G2',
+      currentSign: 1,
+      dotCount: 2,
+    },
+  ];
+
+  const components: SchematicComponentPlacement[] = [
+    {
+      componentId: 'V_PSU',
+      kind: 'dc_source',
+      p1: psuTop,
+      p2: psuBot,
+      center: midPoint(psuTop, psuBot),
+      orientation: 'vertical',
+      labelOffset: { x: -42, y: 0 },
+    },
+    {
+      componentId: 'R_B1',
+      kind: 'resistor',
+      p1: b1Top,
+      p2: b1Bot,
+      center: midPoint(b1Top, b1Bot),
+      orientation: 'vertical',
+      labelOffset: { x: -34, y: 0 },
+    },
+    {
+      componentId: 'R_B2',
+      kind: 'resistor',
+      p1: b2Top,
+      p2: b2Bot,
+      center: midPoint(b2Top, b2Bot),
+      orientation: 'vertical',
+      labelOffset: { x: -34, y: 0 },
+    },
+    {
+      componentId: 'R_B3',
+      kind: 'resistor',
+      p1: b3Top,
+      p2: b3Bot,
+      center: midPoint(b3Top, b3Bot),
+      orientation: 'vertical',
+      labelOffset: { x: 34, y: 0 },
+    },
+    {
+      componentId: 'R_SENS',
+      kind: 'resistor',
+      p1: rsTop,
+      p2: rsBot,
+      center: midPoint(rsTop, rsBot),
+      orientation: 'vertical',
+      labelOffset: { x: 38, y: 0 },
+    },
+    {
+      componentId: 'R_D1',
+      kind: 'resistor',
+      p1: rd1L,
+      p2: rd1R,
+      center: midPoint(rd1L, rd1R),
+      orientation: 'horizontal',
+      labelOffset: { x: 0, y: -22 },
+    },
+    {
+      componentId: 'R_D2',
+      kind: 'resistor',
+      p1: rd2L,
+      p2: rd2R,
+      center: midPoint(rd2L, rd2R),
+      orientation: 'horizontal',
+      labelOffset: { x: 0, y: 24 },
+    },
+    {
+      componentId: 'R_F1',
+      kind: 'resistor',
+      p1: rfL,
+      p2: rfR,
+      center: midPoint(rfL, rfR),
+      orientation: 'horizontal',
+      labelOffset: { x: 0, y: -22 },
+    },
+    {
+      componentId: 'R_G2',
+      kind: 'resistor',
+      p1: rgTop,
+      p2: rgBot,
+      center: midPoint(rgTop, rgBot),
+      orientation: 'vertical',
+      labelOffset: { x: 34, y: 0 },
+    },
+    {
+      componentId: 'U1',
+      kind: 'opamp',
+      p1: opInv,
+      p2: opNonInv,
+      p3: opOut,
+      center: { x: 525, y: 215 },
+      labelOffset: { x: 18, y: 74 },
+    },
+    {
+      componentId: 'R_LPF',
+      kind: 'resistor',
+      p1: lpfL,
+      p2: lpfR,
+      center: midPoint(lpfL, lpfR),
+      orientation: 'horizontal',
+      labelOffset: { x: 0, y: -24 },
+    },
+    {
+      componentId: 'C_LPF',
+      kind: 'capacitor',
+      p1: cTop,
+      p2: cBot,
+      center: midPoint(cTop, cBot),
+      orientation: 'vertical',
+      labelOffset: { x: -38, y: 0 },
+    },
+    {
+      componentId: 'D_CLAMP',
+      kind: 'diode',
+      p1: clampBot,
+      p2: clampTop,
+      center: midPoint(clampBot, clampTop),
+      orientation: 'vertical',
+      labelOffset: { x: 40, y: 0 },
+    },
+  ];
+
+  const nodes: NodeAnchorDef[] = [
+    { nodeId: 'v_adc', label: 'TP2 (V_ADC)', shortTag: 'ADC', pos: { x: 938, y: 215 } },
+    { nodeId: 'v_sens', label: 'TP1 (V_sens)', shortTag: 'TP1', pos: { x: 312, y: 215 } },
+    { nodeId: 'v_ref', label: 'Bridge Ref', shortTag: 'Vref', pos: { x: 175, y: 215 } },
+    { nodeId: 'v_amp', label: 'Amp Output', shortTag: 'Vamp', pos: { x: 615, y: 215 } },
+    { nodeId: 'v_clamp_ref', label: 'Clamp Rail (2.6V)', shortTag: '2.6V', pos: { x: 935, y: 88 } },
+    { nodeId: 'gnd', label: 'GND Reference', shortTag: 'GND', pos: { x: 580, y: gndY } },
+  ];
+
+  return {
+    presetId: 'lab08-sensor-mcu',
+    viewBox: { width: 1000, height: 440 },
+    wires,
+    components,
+    nodes,
+    junctions: [
+      { x: 175, y: vccY },
+      { x: 175, y: 210 },
+      { x: 270, y: 215 },
+      { x: 452, y: 175 },
+      { x: 455, y: 255 },
+      { x: 615, y: 215 },
+      cTop,
+      clampBot,
+      { x: 175, y: gndY },
+      { x: 270, y: gndY },
+      { x: 455, y: gndY },
+    ],
+    grounds: [{ pos: { x: 455, y: gndY } }],
+  };
+}
+
 const BREADBOARD_LAYOUTS: Record<string, BreadboardLayout> = {
+  'lab01-voltage-divider': buildLab01BreadboardLayout(),
+  'lab02-rc-lowpass': buildLab02BreadboardLayout(),
+  'lab03-led-safety': buildLab03BreadboardLayout(),
   'lab04-bridge-rectifier': buildLab04BreadboardLayout(),
   'lab05-opamp-clipper': buildLab05BreadboardLayout(),
-  'lab01-psu-led': buildLab01BreadboardLayout(),
+  'lab06-stepdown-transformer': buildLab06BreadboardLayout(),
+  'lab07-relay-motor': buildLab07BreadboardLayout(),
+  'lab08-sensor-mcu': buildLab08BreadboardLayout(),
+  // Legacy alias
+  'lab01-psu-led': buildLab03BreadboardLayout(),
 };
 
 const SCHEMATIC_LAYOUTS: Record<string, SchematicLayout> = {
+  'lab01-voltage-divider': buildLab01SchematicLayout(),
+  'lab02-rc-lowpass': buildLab02SchematicLayout(),
+  'lab03-led-safety': buildLab03SchematicLayout(),
   'lab04-bridge-rectifier': buildLab04SchematicLayout(),
   'lab05-opamp-clipper': buildLab05SchematicLayout(),
-  'lab01-psu-led': buildLab01SchematicLayout(),
+  'lab06-stepdown-transformer': buildLab06SchematicLayout(),
+  'lab07-relay-motor': buildLab07SchematicLayout(),
+  'lab08-sensor-mcu': buildLab08SchematicLayout(),
+  // Legacy alias
+  'lab01-psu-led': buildLab03SchematicLayout(),
 };
 
 export function getBreadboardLayout(presetId: string): BreadboardLayout {
-  return BREADBOARD_LAYOUTS[presetId] ?? BREADBOARD_LAYOUTS['lab04-bridge-rectifier'];
+  return BREADBOARD_LAYOUTS[presetId] ?? BREADBOARD_LAYOUTS['lab01-voltage-divider'];
 }
 
 export function getSchematicLayout(presetId: string): SchematicLayout {
-  return SCHEMATIC_LAYOUTS[presetId] ?? SCHEMATIC_LAYOUTS['lab04-bridge-rectifier'];
+  return SCHEMATIC_LAYOUTS[presetId] ?? SCHEMATIC_LAYOUTS['lab01-voltage-divider'];
 }

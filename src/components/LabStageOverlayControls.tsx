@@ -1,0 +1,157 @@
+import { AlertTriangle, Cpu, Gauge, Power, Thermometer } from 'lucide-react';
+import {
+  computeLab08SensorResistance,
+  computeVirtualAdcReadout,
+} from '../data/starterCircuits';
+import type { LabPreset } from '../data/starterCircuits';
+import type { Circuit, SimulationResult } from '../engine';
+import type { ComponentOverride } from '../utils/shareUrl';
+
+export interface LabStageOverlayControlsProps {
+  preset: LabPreset;
+  displayCircuit: Circuit;
+  result: SimulationResult;
+  lab08TempC: number;
+  onChangeLab08TempC: (tempC: number) => void;
+  onUpdateComponentOverride: (componentId: string, patch: ComponentOverride) => void;
+}
+
+/**
+ * Clean inline instrumentation strip rendered above the active stage for specialized labs:
+ * - Lab 08: Temperature Slider (0–100°C) + Live Virtual 12-bit MCU ADC HUD + 3.3V CLAMP ACTIVE badge
+ * - Lab 07: Tactile Relay Coil Switch (SW1) toggle + live K1 Contact & M1 RPM / Back-EMF readout
+ */
+export function LabStageOverlayControls({
+  preset,
+  displayCircuit,
+  result,
+  lab08TempC,
+  onChangeLab08TempC,
+  onUpdateComponentOverride,
+}: LabStageOverlayControlsProps) {
+  if (preset.hasSensorAdcHud) {
+    const rSens = computeLab08SensorResistance(lab08TempC);
+    const vAdc = result.nodeVoltages['v_adc'] ?? 0;
+    const clampConducting = result.components['D_CLAMP']?.conducting === true;
+    const adc = computeVirtualAdcReadout(vAdc, clampConducting);
+
+    return (
+      <div className="shrink-0 px-3 py-1.5 bg-[#121922]/95 border-b border-slate-700/70 flex flex-wrap items-center justify-between gap-3 text-xs z-10">
+        {/* Temperature Sensor Control */}
+        <div className="flex items-center gap-2.5 min-w-[260px]">
+          <div className="flex items-center gap-1.5 text-amber-300 font-semibold text-[11px] uppercase tracking-wide whitespace-nowrap">
+            <Thermometer size={14} />
+            <span>Sensor Temp</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={lab08TempC}
+            aria-label="Lab 08 Sensor Temperature"
+            onChange={(e) => onChangeLab08TempC(Number(e.target.value))}
+            className="vb-slider w-32 sm:w-40"
+          />
+          <div className="px-2 py-0.5 rounded bg-[#0b1416] border border-slate-700/80 vb-mono text-[11px] flex items-center gap-1.5 whitespace-nowrap">
+            <span className="font-bold text-amber-300">{lab08TempC.toFixed(0)}°C</span>
+            <span className="text-slate-600">·</span>
+            <span className="text-slate-300">R_SENS {(rSens / 1000).toFixed(2)} kΩ</span>
+          </div>
+        </div>
+
+        {/* Virtual 12-Bit MCU ADC Recessed LCD HUD */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2.5 px-2.5 py-1 rounded-md vb-lcd border border-cyan-500/30">
+            <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+              <Cpu size={12} />
+              <span>12-bit MCU ADC</span>
+            </div>
+            <span className="h-3.5 w-px bg-slate-700" />
+            <div className="vb-mono text-[11px] flex items-center gap-2.5">
+              <span>
+                <span className="text-slate-400 mr-1">V_ADC:</span>
+                <strong className={adc.clampActive ? 'text-amber-300' : 'text-[#39FF9C]'}>
+                  {adc.vAdc.toFixed(2)} V
+                </strong>
+              </span>
+              <span>
+                <span className="text-slate-400 mr-1">DEC:</span>
+                <strong className="text-cyan-300">{adc.count}</strong>
+                <span className="text-slate-500 text-[10px]">/4095</span>
+              </span>
+              <span className="hidden md:inline">
+                <span className="text-slate-400 mr-1">BIN:</span>
+                <strong className="text-emerald-300 tracking-wider">{adc.binary}</strong>
+              </span>
+            </div>
+          </div>
+
+          {adc.clampActive && (
+            <div
+              role="alert"
+              className="px-2 py-1 rounded-md bg-amber-950/90 border border-amber-400/70 text-[10px] font-bold vb-mono text-amber-200 flex items-center gap-1 shadow-[0_0_12px_rgba(245,158,11,0.35)] animate-pulse"
+            >
+              <AlertTriangle size={12} className="text-amber-400" />
+              <span>3.3V CLAMP ACTIVE</span>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (preset.hasRelaySwitchControl) {
+    const swComp = displayCircuit.components.find((c) => c.id === 'SW1' && c.type === 'switch');
+    const swClosed = swComp && swComp.type === 'switch' ? swComp.closed : true;
+    const relayReadout = result.components['K1'];
+    const motorReadout = result.components['M1'];
+    const energized = relayReadout?.energized === true;
+    const contact = relayReadout?.activeContact ?? (energized ? 'NO' : 'NC');
+    const rpm = Math.round(motorReadout?.rpm ?? 0);
+    const backEmf = motorReadout?.backEmf ?? 0;
+
+    return (
+      <div className="shrink-0 px-3 py-1.5 bg-[#121922]/95 border-b border-slate-700/70 flex flex-wrap items-center justify-between gap-2 text-xs z-10">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onUpdateComponentOverride('SW1', { closed: !swClosed })}
+            className={`px-2.5 py-1 rounded text-[11px] font-bold vb-mono border flex items-center gap-1.5 cursor-pointer transition-all ${
+              swClosed
+                ? 'bg-emerald-950/85 text-emerald-300 border-emerald-500/60 shadow-[0_0_10px_rgba(16,185,129,0.22)]'
+                : 'bg-slate-800/90 text-amber-300 border-amber-500/50 hover:bg-slate-700/80'
+            }`}
+          >
+            <Power size={12} />
+            <span>SW1 Coil Switch: {swClosed ? 'CLOSED (ENERGIZE)' : 'OPEN (RELEASE)'}</span>
+          </button>
+          <span className="text-[10.5px] text-slate-400 hidden sm:inline">
+            Toggle SW1 or sweep Bench PSU across 1.5V–3.0V to trigger SPDT relay hysteresis.
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2.5 px-2.5 py-1 rounded-md vb-lcd border border-slate-700/70 vb-mono text-[11px]">
+          <span className="flex items-center gap-1">
+            <span className="text-slate-400">K1:</span>
+            <strong className={energized ? 'text-[#39FF9C]' : 'text-amber-300'}>
+              {energized ? 'ENERGIZED' : 'IDLE'} ({contact})
+            </strong>
+          </span>
+          <span className="h-3.5 w-px bg-slate-700" />
+          <span className="flex items-center gap-1">
+            <Gauge size={12} className="text-cyan-400" />
+            <strong className="text-cyan-300">{rpm} RPM</strong>
+          </span>
+          <span className="h-3.5 w-px bg-slate-700" />
+          <span>
+            <span className="text-slate-400 mr-1">Back-EMF:</span>
+            <strong className="text-amber-300">{backEmf.toFixed(2)} V</strong>
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
+}

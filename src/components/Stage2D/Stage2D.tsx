@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import type { RefObject } from 'react';
 import type { LabPreset, ScopeProbeDef } from '../../data/starterCircuits';
 import type { Circuit, SimulationResult } from '../../engine';
-import type { ComponentOverride, ScopeMetrics } from '../../hooks/useSimulation';
+import type { ComponentOverride, FaultQuizState, ScopeMetrics } from '../../hooks/useSimulation';
 import type { DrawerComponentItem } from '../ComponentDrawer';
 import { BB_VIEWBOX } from './breadboardGeometry';
 import { BreadboardStage } from './BreadboardStage';
@@ -26,6 +26,8 @@ export interface Stage2DProps {
   metrics: ScopeMetrics;
   isRunning: boolean;
   faultInjection: boolean;
+  faultQuiz?: FaultQuizState;
+  onDiagnoseComponent?: (componentId: string) => void;
   ch1Probe: ScopeProbeDef;
   ch2Probe: ScopeProbeDef;
   onAssignProbe: (channel: 'ch1' | 'ch2', probe: ScopeProbeDef) => void;
@@ -45,6 +47,8 @@ export function Stage2D({
   metrics,
   isRunning,
   faultInjection,
+  faultQuiz,
+  onDiagnoseComponent,
   ch1Probe,
   ch2Probe,
   onAssignProbe,
@@ -125,6 +129,11 @@ export function Stage2D({
   };
 
   const handleSelectComponent = (componentId: string) => {
+    if (faultQuiz?.active && faultQuiz.pickingMode && onDiagnoseComponent) {
+      onDiagnoseComponent(componentId);
+      setSelectedCompState({ presetId: preset.id, componentId: null });
+      return;
+    }
     setSelectedCompState({ presetId: preset.id, componentId });
   };
 
@@ -134,8 +143,14 @@ export function Stage2D({
 
   const showFlowToggle = mode === 'hybrid' || mode === 'schematic';
 
+  const isPickingDiagnosis = Boolean(faultQuiz?.active && faultQuiz.pickingMode);
+
   return (
-    <main className="flex-1 min-w-0 min-h-0 relative vb-stage-grid overflow-hidden flex items-center justify-center p-2 sm:p-3">
+    <main
+      className={`flex-1 min-w-0 min-h-0 relative vb-stage-grid overflow-hidden flex items-center justify-center p-2 sm:p-3 ${
+        isPickingDiagnosis ? 'cursor-crosshair ring-2 ring-inset ring-cyan-400/60' : ''
+      }`}
+    >
       {/* Subtle Top-Left Live Status Overlay Pill */}
       <div className="absolute top-2.5 left-3 z-20 flex items-center gap-2 pointer-events-none">
         <div className="px-2.5 py-1 rounded-md bg-[#121820]/85 backdrop-blur-sm border border-slate-700/70 text-[10px] vb-mono text-slate-300 flex items-center gap-2 shadow-md">
@@ -157,7 +172,7 @@ export function Stage2D({
           <span className="text-slate-400">{preset.code}</span>
         </div>
 
-        {faultInjection && (
+        {faultInjection && !faultQuiz?.active && (
           <div className="px-2 py-1 rounded-md bg-red-950/90 border border-red-500/60 text-[10px] font-bold vb-mono text-red-200 flex items-center gap-1 shadow-md animate-pulse">
             <AlertTriangle size={11} className="text-red-400" />
             <span>FAULT INJECTED</span>

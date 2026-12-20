@@ -1082,6 +1082,342 @@ function Dip8Ic3D({
 }
 
 // ============================================================================
+// 6. TACTILE SPST SLIDE SWITCH (Lab 07 Relay Coil Switch)
+// ============================================================================
+
+function Switch3D({
+  component,
+  placement,
+  isSelected,
+  onSelect,
+}: SharedPartProps) {
+  const [hovered, setHovered] = useState(false);
+  usePointerCursor(hovered);
+
+  const closed = component.type === 'switch' ? component.closed : true;
+  const geom = useMemo(() => {
+    const start = point2DToVec3(placement.p1, BB_TOP_Y);
+    const end = point2DToVec3(placement.p2, BB_TOP_Y);
+    const mid = start.clone().add(end).multiplyScalar(0.5);
+    const span = Math.max(start.distanceTo(end), 0.5);
+    return { mid, span };
+  }, [placement.p1, placement.p2]);
+
+  return (
+    <group name={`switch-${component.id}`}>
+      <SelectionHalo
+        position={[geom.mid.x, BB_TOP_Y, geom.mid.z]}
+        radiusX={0.48}
+        radiusZ={0.32}
+        visible={hovered || isSelected}
+        isSelected={isSelected}
+      />
+      <group
+        position={[geom.mid.x, BB_TOP_Y + 0.14, geom.mid.z]}
+        onClick={onSelect}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setHovered(true);
+        }}
+        onPointerOut={() => setHovered(false)}
+      >
+        <mesh castShadow receiveShadow>
+          <boxGeometry args={[Math.min(geom.span, 0.72), 0.22, 0.34]} />
+          <meshStandardMaterial color="#1f2937" roughness={0.45} metalness={0.25} />
+        </mesh>
+        {/* Sliding metallic actuator knob */}
+        <mesh position={[closed ? 0.12 : -0.12, 0.17, 0]} castShadow>
+          <boxGeometry args={[0.16, 0.16, 0.18]} />
+          <meshStandardMaterial
+            color={closed ? '#10b981' : '#94a3b8'}
+            emissive={closed ? '#10b981' : '#000000'}
+            emissiveIntensity={closed ? 0.45 : 0}
+            roughness={0.3}
+            metalness={0.5}
+          />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+// ============================================================================
+// 7. MINIATURE BENCH E-I TRANSFORMER (Lab 06 Breadboard Bench)
+// ============================================================================
+
+function Transformer3D({
+  component,
+  placement,
+  latestResultRef,
+  isSelected,
+  onSelect,
+}: SharedPartProps) {
+  const [hovered, setHovered] = useState(false);
+  usePointerCursor(hovered);
+
+  const priMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const secMatRef = useRef<THREE.MeshStandardMaterial>(null);
+
+  const center = useMemo(
+    () => point2DToVec3(placement.center, BB_TOP_Y),
+    [placement.center],
+  );
+
+  useFrame(() => {
+    const readout = latestResultRef.current?.components[component.id];
+    const mag = Math.min(Math.abs(readout?.primaryVoltage ?? 0) / 8, 1);
+    if (priMatRef.current) {
+      priMatRef.current.emissive.set('#ea580c');
+      priMatRef.current.emissiveIntensity = mag * 0.45;
+    }
+    if (secMatRef.current) {
+      secMatRef.current.emissive.set('#0284c7');
+      secMatRef.current.emissiveIntensity = mag * 0.45;
+    }
+  });
+
+  return (
+    <group name={`transformer-${component.id}`}>
+      <SelectionHalo
+        position={[center.x, BB_TOP_Y, center.z]}
+        radiusX={0.85}
+        radiusZ={0.62}
+        visible={hovered || isSelected}
+        isSelected={isSelected}
+      />
+      <group
+        position={[center.x, BB_TOP_Y + 0.36, center.z]}
+        onClick={onSelect}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setHovered(true);
+        }}
+        onPointerOut={() => setHovered(false)}
+      >
+        {/* Laminated silicon steel E-I core */}
+        <mesh castShadow receiveShadow>
+          <boxGeometry args={[1.28, 0.7, 0.62]} />
+          <meshStandardMaterial color="#475569" metalness={0.78} roughness={0.34} />
+        </mesh>
+        {/* Primary copper coil */}
+        <mesh position={[-0.36, 0.02, 0]} castShadow>
+          <boxGeometry args={[0.38, 0.56, 0.72]} />
+          <meshStandardMaterial ref={priMatRef} color="#c2642a" metalness={0.82} roughness={0.28} />
+        </mesh>
+        {/* Secondary copper coil */}
+        <mesh position={[0.36, 0.02, 0]} castShadow>
+          <boxGeometry args={[0.38, 0.56, 0.72]} />
+          <meshStandardMaterial ref={secMatRef} color="#b45309" metalness={0.82} roughness={0.28} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+// ============================================================================
+// 8. TRANSLUCENT SPDT RELAY WITH SNAPPING 3D ARMATURE (Lab 07)
+// ============================================================================
+
+function Relay3D({
+  component,
+  placement,
+  latestResultRef,
+  casingOpacity,
+  isSelected,
+  onSelect,
+}: SharedPartProps) {
+  const [hovered, setHovered] = useState(false);
+  usePointerCursor(hovered);
+
+  const armatureRef = useRef<THREE.Group>(null);
+  const coilMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const noLedMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const snapRef = useRef<number>(0);
+
+  const center = useMemo(
+    () => point2DToVec3(placement.center, BB_TOP_Y),
+    [placement.center],
+  );
+
+  useFrame((_, delta) => {
+    const readout = latestResultRef.current?.components[component.id];
+    const energized = readout?.energized === true;
+    const target = energized ? 1 : 0;
+    snapRef.current += (target - snapRef.current) * Math.min(delta * 26, 1);
+
+    if (armatureRef.current) {
+      armatureRef.current.rotation.z = THREE.MathUtils.lerp(0.24, -0.24, snapRef.current);
+    }
+    if (coilMatRef.current) {
+      coilMatRef.current.emissive.set('#f97316');
+      coilMatRef.current.emissiveIntensity = energized ? 0.85 : 0.02;
+    }
+    if (noLedMatRef.current) {
+      noLedMatRef.current.emissive.set(energized ? '#10b981' : '#f59e0b');
+      noLedMatRef.current.emissiveIntensity = 1.6;
+    }
+  });
+
+  const shellOpacity = Math.min(Math.max(casingOpacity * 0.55, 0.14), 0.72);
+
+  return (
+    <group name={`relay-${component.id}`}>
+      <SelectionHalo
+        position={[center.x, BB_TOP_Y, center.z]}
+        radiusX={0.78}
+        radiusZ={0.55}
+        visible={hovered || isSelected}
+        isSelected={isSelected}
+      />
+      <group
+        position={[center.x, BB_TOP_Y + 0.3, center.z]}
+        onClick={onSelect}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setHovered(true);
+        }}
+        onPointerOut={() => setHovered(false)}
+      >
+        {/* Base */}
+        <mesh position={[0, -0.24, 0]} castShadow>
+          <boxGeometry args={[1.05, 0.1, 0.66]} />
+          <meshStandardMaterial color="#181e27" roughness={0.6} />
+        </mesh>
+        {/* Copper solenoid coil */}
+        <mesh position={[-0.26, -0.02, 0]} castShadow>
+          <cylinderGeometry args={[0.2, 0.2, 0.36, 20]} />
+          <meshStandardMaterial ref={coilMatRef} color="#c86b32" metalness={0.84} roughness={0.28} />
+        </mesh>
+        {/* Animated hinged metallic armature */}
+        <group ref={armatureRef} position={[0.04, 0.16, 0]}>
+          <mesh position={[-0.14, 0.02, 0]}>
+            <boxGeometry args={[0.34, 0.04, 0.22]} />
+            <meshStandardMaterial color="#e2e8f0" metalness={0.92} roughness={0.2} />
+          </mesh>
+          <mesh position={[0.18, -0.06, 0]} rotation={[0, 0, -0.2]}>
+            <boxGeometry args={[0.36, 0.025, 0.14]} />
+            <meshStandardMaterial color="#f59e0b" metalness={0.88} roughness={0.24} />
+          </mesh>
+        </group>
+        {/* Contact state LED */}
+        <mesh position={[0.38, 0.2, 0.2]}>
+          <sphereGeometry args={[0.045, 12, 12]} />
+          <meshStandardMaterial ref={noLedMatRef} color="#10b981" emissive="#10b981" emissiveIntensity={1.2} />
+        </mesh>
+        {/* Translucent blue polycarbonate dust cover */}
+        <mesh position={[0, 0.04, 0]}>
+          <boxGeometry args={[1.06, 0.52, 0.68]} />
+          <meshPhysicalMaterial
+            color="#0284c7"
+            roughness={0.15}
+            transparent
+            opacity={shellOpacity}
+            depthWrite={false}
+          />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+// ============================================================================
+// 9. BRUSHED DC MOTOR WITH LIVE SPINNING SHAFT & RPM/BACK-EMF BADGE (Lab 07)
+// ============================================================================
+
+function DcMotor3D({
+  component,
+  placement,
+  latestResultRef,
+  isSelected,
+  onSelect,
+}: SharedPartProps) {
+  const [hovered, setHovered] = useState(false);
+  usePointerCursor(hovered);
+
+  const rotorRef = useRef<THREE.Group>(null);
+  const telemetryRef = useRef<HTMLDivElement>(null);
+  const lastHudTsRef = useRef<number>(0);
+
+  const center = useMemo(
+    () => point2DToVec3(placement.center, BB_TOP_Y),
+    [placement.center],
+  );
+
+  useFrame((state, delta) => {
+    const readout = latestResultRef.current?.components[component.id];
+    const omega = readout?.omega ?? 0;
+    const rpm = Math.round(readout?.rpm ?? 0);
+    const eb = readout?.backEmf ?? 0;
+
+    if (rotorRef.current) {
+      rotorRef.current.rotation.y += omega * delta * 0.14;
+    }
+
+    const now = state.clock.elapsedTime;
+    if (telemetryRef.current && now - lastHudTsRef.current >= 0.08) {
+      lastHudTsRef.current = now;
+      telemetryRef.current.textContent = `${rpm} RPM · Eb ${eb.toFixed(2)}V`;
+    }
+  });
+
+  return (
+    <group name={`dc-motor-${component.id}`}>
+      <SelectionHalo
+        position={[center.x, BB_TOP_Y, center.z]}
+        radiusX={0.58}
+        radiusZ={0.58}
+        visible={hovered || isSelected}
+        isSelected={isSelected}
+      />
+      <group
+        position={[center.x, BB_TOP_Y + 0.34, center.z]}
+        onClick={onSelect}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setHovered(true);
+        }}
+        onPointerOut={() => setHovered(false)}
+      >
+        {/* Brushed steel cylindrical stator casing */}
+        <mesh castShadow receiveShadow>
+          <cylinderGeometry args={[0.36, 0.36, 0.62, 28]} />
+          <meshStandardMaterial color="#64748b" metalness={0.84} roughness={0.32} />
+        </mesh>
+        {/* Top bearing end-bell */}
+        <mesh position={[0, 0.32, 0]} castShadow>
+          <cylinderGeometry args={[0.34, 0.36, 0.06, 28]} />
+          <meshStandardMaterial color="#1e293b" metalness={0.4} roughness={0.5} />
+        </mesh>
+        {/* Spinning shaft & propeller indicator */}
+        <group ref={rotorRef} position={[0, 0.42, 0]}>
+          <mesh castShadow>
+            <cylinderGeometry args={[0.045, 0.045, 0.24, 14]} />
+            <meshStandardMaterial color="#e2e8f0" metalness={0.94} roughness={0.18} />
+          </mesh>
+          <mesh position={[0, 0.08, 0]} castShadow>
+            <boxGeometry args={[0.68, 0.028, 0.1]} />
+            <meshStandardMaterial color="#38bdf8" emissive="#0284c7" emissiveIntensity={0.35} roughness={0.25} />
+          </mesh>
+          <mesh position={[0, 0.08, 0]} rotation={[0, Math.PI / 2, 0]} castShadow>
+            <boxGeometry args={[0.68, 0.028, 0.1]} />
+            <meshStandardMaterial color="#7dd3fc" emissive="#0284c7" emissiveIntensity={0.25} roughness={0.25} />
+          </mesh>
+        </group>
+
+        <Html position={[0, 0.78, 0]} center distanceFactor={8} style={{ pointerEvents: 'none' }}>
+          <div
+            ref={telemetryRef}
+            className="px-1.5 py-0.5 rounded bg-[#0b1416]/90 border border-cyan-500/50 text-[9px] font-bold vb-mono text-cyan-300 whitespace-nowrap shadow-md"
+          >
+            0 RPM · Eb 0.00V
+          </div>
+        </Html>
+      </group>
+    </group>
+  );
+}
+
+// ============================================================================
 // ORCHESTRATOR FOR ALL ACTIVE BREADBOARD COMPONENTS
 // ============================================================================
 
@@ -1134,6 +1470,14 @@ export function ElectronicParts3D({
             return <Led3D key={comp.id} {...shared} />;
           case 'dip8':
             return <Dip8Ic3D key={comp.id} {...shared} />;
+          case 'switch':
+            return <Switch3D key={comp.id} {...shared} />;
+          case 'transformer':
+            return <Transformer3D key={comp.id} {...shared} />;
+          case 'relay':
+            return <Relay3D key={comp.id} {...shared} />;
+          case 'dc_motor':
+            return <DcMotor3D key={comp.id} {...shared} />;
           default:
             return null;
         }

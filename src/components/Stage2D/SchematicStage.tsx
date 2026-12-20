@@ -526,6 +526,278 @@ function SchematicSymbol({
     );
   }
 
+  if (placement.kind === 'switch' && comp.type === 'switch') {
+    const closed = comp.closed;
+    const strokeColor = selected ? '#22d3ee' : closed ? '#39ff9c' : '#f59e0b';
+    return (
+      <g
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect();
+        }}
+        className="cursor-pointer"
+      >
+        <rect x={center.x - dist / 2} y={center.y - 22} width={dist} height="44" fill="transparent" />
+        <line x1={p1.x} y1={p1.y} x2={center.x - 18} y2={center.y} stroke={strokeColor} strokeWidth="2.3" />
+        <line x1={center.x + 18} y1={center.y} x2={p2.x} y2={p2.y} stroke={strokeColor} strokeWidth="2.3" />
+        <circle cx={center.x - 18} cy={center.y} r="3.5" fill="#0d131a" stroke={strokeColor} strokeWidth="2" />
+        <circle cx={center.x + 18} cy={center.y} r="3.5" fill="#0d131a" stroke={strokeColor} strokeWidth="2" />
+        <line
+          x1={center.x - 15}
+          y1={center.y}
+          x2={center.x + 16}
+          y2={closed ? center.y : center.y - 16}
+          stroke={strokeColor}
+          strokeWidth="2.6"
+          strokeLinecap="round"
+        />
+        <text
+          x={labelX}
+          y={labelY}
+          textAnchor="middle"
+          fontFamily="ui-monospace, Consolas, monospace"
+          fontSize="11"
+          fontWeight="700"
+          fill={closed ? '#39ff9c' : '#fcd34d'}
+          pointerEvents="none"
+        >
+          {comp.id} ({closed ? 'CLOSED' : 'OPEN'})
+        </text>
+      </g>
+    );
+  }
+
+  if (placement.kind === 'transformer' && comp.type === 'transformer') {
+    const strokeColor = selected ? '#22d3ee' : '#f59e0b';
+    const secColor = selected ? '#22d3ee' : '#38bdf8';
+    const cx = center.x;
+    const cy = center.y;
+    const leftX = p1.x;
+    const rightX = p2.x;
+    const topY = p1.y;
+    const botY = p2.y;
+    const vp = readout?.primaryVoltage ?? 0;
+    const vs = readout?.secondaryVoltage ?? 0;
+
+    return (
+      <g
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect();
+        }}
+        className="cursor-pointer"
+      >
+        <rect x={leftX - 16} y={topY - 12} width={rightX - leftX + 32} height={botY - topY + 24} fill="transparent" />
+        {/* Primary winding (4 half-loops on left) */}
+        <path
+          d={`M ${leftX} ${topY} L ${cx - 24} ${topY} L ${cx - 24} ${cy - 48}
+             A 12 12 0 0 1 ${cx - 24} ${cy - 24}
+             A 12 12 0 0 1 ${cx - 24} ${cy}
+             A 12 12 0 0 1 ${cx - 24} ${cy + 24}
+             A 12 12 0 0 1 ${cx - 24} ${cy + 48}
+             L ${cx - 24} ${botY} L ${leftX} ${botY}`}
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth="2.5"
+        />
+        {/* Iron Core Bars */}
+        <line x1={cx - 5} y1={cy - 56} x2={cx - 5} y2={cy + 56} stroke="#94a3b8" strokeWidth="2.6" />
+        <line x1={cx + 5} y1={cy - 56} x2={cx + 5} y2={cy + 56} stroke="#94a3b8" strokeWidth="2.6" />
+        {/* Secondary winding (loops on right) */}
+        <path
+          d={`M ${rightX} ${topY} L ${cx + 24} ${topY} L ${cx + 24} ${cy - 48}
+             A 12 12 0 0 0 ${cx + 24} ${cy - 24}
+             A 12 12 0 0 0 ${cx + 24} ${cy}
+             A 12 12 0 0 0 ${cx + 24} ${cy + 24}
+             A 12 12 0 0 0 ${cx + 24} ${cy + 48}
+             L ${cx + 24} ${botY} L ${rightX} ${botY}`}
+          fill="none"
+          stroke={secColor}
+          strokeWidth="2.5"
+        />
+        {/* Phase dots */}
+        <circle cx={cx - 34} cy={cy - 44} r="3" fill="#facc15" />
+        <circle cx={cx + 34} cy={cy - 44} r="3" fill="#38bdf8" />
+        <text
+          x={labelX}
+          y={labelY}
+          textAnchor="middle"
+          fontFamily="ui-monospace, Consolas, monospace"
+          fontSize="11.5"
+          fontWeight="700"
+          fill="#f1f5f9"
+          pointerEvents="none"
+        >
+          {comp.id} · n = {comp.turnsRatio.toFixed(2)}
+        </text>
+        <text
+          x={labelX}
+          y={labelY + 14}
+          textAnchor="middle"
+          fontFamily="ui-monospace, Consolas, monospace"
+          fontSize="10"
+          fill="#67e8f9"
+          pointerEvents="none"
+        >
+          Vp {vp.toFixed(1)}V → Vs {vs.toFixed(1)}V
+        </text>
+      </g>
+    );
+  }
+
+  if (placement.kind === 'relay' && comp.type === 'relay') {
+    const energized = readout?.energized === true;
+    const cx = center.x;
+    const cy = center.y;
+    const boxStroke = selected ? '#22d3ee' : energized ? '#39ff9c' : '#64748b';
+    return (
+      <g
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect();
+        }}
+        className="cursor-pointer"
+      >
+        {/* Dashed relay package boundary */}
+        <rect
+          x={cx - 85}
+          y={cy - 62}
+          width="170"
+          height="145"
+          rx="8"
+          fill="rgba(15, 23, 42, 0.72)"
+          stroke={boxStroke}
+          strokeWidth="1.6"
+          strokeDasharray="5 3"
+        />
+        {/* Left: Coil box */}
+        <rect
+          x={cx - 70}
+          y={cy - 18}
+          width="30"
+          height="60"
+          rx="3"
+          fill={energized ? 'rgba(234, 88, 12, 0.35)' : '#0f172a'}
+          stroke={energized ? '#fb923c' : '#94a3b8'}
+          strokeWidth="2"
+        />
+        <line x1={cx - 85} y1={cy - 20} x2={cx - 55} y2={cy - 20} stroke="#f59e0b" strokeWidth="2" />
+        <line x1={cx - 55} y1={cy - 20} x2={cx - 55} y2={cy - 18} stroke="#f59e0b" strokeWidth="2" />
+        <line x1={cx - 55} y1={cy + 42} x2={cx - 55} y2={cy + 80} stroke="#94a3b8" strokeWidth="2" />
+        {/* Magnetic coupling dashed link */}
+        <line
+          x1={cx - 34}
+          y1={cy + 10}
+          x2={cx + 8}
+          y2={cy + 10}
+          stroke={energized ? '#fb923c' : '#64748b'}
+          strokeWidth="1.5"
+          strokeDasharray="3 3"
+        />
+        {/* Right: SPDT COM -> NO (top) / NC (bottom) */}
+        <line x1={cx + 5} y1={cy - 60} x2={cx + 5} y2={cy - 15} stroke="#f59e0b" strokeWidth="2.2" />
+        <circle cx={cx + 5} cy={cy - 15} r="3.5" fill="#f59e0b" />
+        <line
+          x1={cx + 5}
+          y1={cy - 15}
+          x2={cx + 68}
+          y2={energized ? cy - 50 : cy + 20}
+          stroke={energized ? '#39ff9c' : '#f59e0b'}
+          strokeWidth="2.8"
+          strokeLinecap="round"
+        />
+        {/* NO terminal */}
+        <circle cx={cx + 70} cy={cy - 50} r="3.5" fill={energized ? '#39ff9c' : '#475569'} />
+        <line x1={cx + 70} y1={cy - 50} x2={cx + 85} y2={cy - 50} stroke={energized ? '#39ff9c' : '#64748b'} strokeWidth="2.2" />
+        <text x={cx + 52} y={cy - 54} fontFamily="ui-monospace, Consolas, monospace" fontSize="9" fontWeight="700" fill="#6ee7b7">NO</text>
+        {/* NC terminal */}
+        <circle cx={cx + 70} cy={cy + 20} r="3.5" fill={!energized ? '#f59e0b' : '#475569'} />
+        <line x1={cx + 70} y1={cy + 20} x2={cx + 85} y2={cy + 20} stroke={!energized ? '#f59e0b' : '#64748b'} strokeWidth="2.2" />
+        <text x={cx + 52} y={cy + 34} fontFamily="ui-monospace, Consolas, monospace" fontSize="9" fontWeight="700" fill="#fde68a">NC</text>
+
+        <text
+          x={labelX}
+          y={labelY}
+          textAnchor="middle"
+          fontFamily="ui-monospace, Consolas, monospace"
+          fontSize="11"
+          fontWeight="700"
+          fill={energized ? '#39ff9c' : '#cbd5e1'}
+          pointerEvents="none"
+        >
+          {comp.id} · {energized ? 'ENERGIZED (NO)' : 'RELEASED (NC)'}
+        </text>
+      </g>
+    );
+  }
+
+  if (placement.kind === 'dc_motor' && comp.type === 'dc_motor') {
+    const r = 26;
+    const rpm = Math.round(readout?.rpm ?? 0);
+    const eb = readout?.backEmf ?? 0;
+    const spinning = Math.abs(rpm) > 15;
+    const strokeColor = selected ? '#22d3ee' : spinning ? '#38bdf8' : '#94a3b8';
+
+    return (
+      <g
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect();
+        }}
+        className="cursor-pointer"
+      >
+        <line x1={p1.x} y1={p1.y} x2={center.x} y2={center.y - r} stroke={strokeColor} strokeWidth="2.3" />
+        <line x1={center.x} y1={center.y + r} x2={p2.x} y2={p2.y} stroke="#94a3b8" strokeWidth="2.3" />
+        <circle cx={center.x} cy={center.y} r={r} fill="#0f172a" stroke={strokeColor} strokeWidth="2.5" />
+        <text
+          x={center.x}
+          y={center.y + 5}
+          textAnchor="middle"
+          fontFamily="ui-monospace, Consolas, monospace"
+          fontSize="17"
+          fontWeight="800"
+          fill={spinning ? '#38bdf8' : '#cbd5e1'}
+        >
+          M
+        </text>
+        <text
+          x={labelX}
+          y={labelY - 6}
+          textAnchor="middle"
+          fontFamily="ui-monospace, Consolas, monospace"
+          fontSize="11"
+          fontWeight="700"
+          fill="#f1f5f9"
+          pointerEvents="none"
+        >
+          {comp.id}
+        </text>
+        <text
+          x={labelX}
+          y={labelY + 8}
+          textAnchor="middle"
+          fontFamily="ui-monospace, Consolas, monospace"
+          fontSize="10"
+          fill={spinning ? '#38bdf8' : '#94a3b8'}
+          pointerEvents="none"
+        >
+          {rpm} RPM
+        </text>
+        <text
+          x={labelX}
+          y={labelY + 21}
+          textAnchor="middle"
+          fontFamily="ui-monospace, Consolas, monospace"
+          fontSize="9.5"
+          fill="#fcd34d"
+          pointerEvents="none"
+        >
+          Eb {eb.toFixed(2)}V
+        </text>
+      </g>
+    );
+  }
+
   return null;
 }
 

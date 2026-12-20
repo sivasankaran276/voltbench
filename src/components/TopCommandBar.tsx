@@ -226,8 +226,20 @@ export function TopCommandBar({
           }`}
         >
           {copied ? <Check size={13} /> : <Share2 size={13} className="text-slate-300" />}
-          <span>{copied ? 'Link Copied' : 'Share Lab Link'}</span>
+          <span>{copied ? 'Copied!' : 'Share Lab Link'}</span>
         </button>
+
+        {/* Crisp Floating Share-Link Toast */}
+        {copied && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed top-14 right-4 z-50 px-3 py-1.5 rounded-lg bg-emerald-950/95 border border-emerald-400/60 text-emerald-200 text-xs font-semibold flex items-center gap-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.65)] backdrop-blur-md"
+          >
+            <Check size={14} className="text-emerald-400" />
+            <span>Copied! Shareable lab link saved to clipboard.</span>
+          </div>
+        )}
 
         {/* Lab Manual */}
         <button

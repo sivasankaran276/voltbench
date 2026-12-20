@@ -21,7 +21,7 @@ import type {
   LabPreset,
 } from '../../data/starterCircuits';
 import type { Circuit, SimulationResult } from '../../engine';
-import type { ComponentOverride } from '../../hooks/useSimulation';
+import type { ComponentOverride, FaultQuizState } from '../../hooks/useSimulation';
 import type { DrawerComponentItem } from '../ComponentDrawer';
 import { getBreadboardLayout } from '../Stage2D/circuitLayouts';
 import { ComponentQuickEdit } from '../Stage2D/ComponentQuickEdit';
@@ -44,6 +44,8 @@ export interface Stage3DProps {
   isRunning: boolean;
   speed: number;
   faultInjection: boolean;
+  faultQuiz?: FaultQuizState;
+  onDiagnoseComponent?: (componentId: string) => void;
   selectedDrawerItem: DrawerComponentItem | null;
 }
 
@@ -82,12 +84,63 @@ export function Stage3D({
   isRunning,
   speed,
   faultInjection,
+  faultQuiz,
+  onDiagnoseComponent,
   selectedDrawerItem,
 }: Stage3DProps) {
   const containerRef = useRef<HTMLElement>(null);
-  const [stageMode, setStageMode] = useState<Stage3DMode>('bench');
-  const [cutawayDevice, setCutawayDevice] = useState<CutawayDeviceType>('transformer');
+
+  // Scoped 3D mode & cutaway device per preset so Lab 06 smoothly opens in Transformer Cutaway
+  // while Lab 07 opens on the 3D Breadboard Bench (with snapping 3D Relay & spinning DC Motor)
+  // and keeps the Cutaway Lab paired to the lab's electrical machine.
+  const [modeOverride, setModeOverride] = useState<{
+    presetId: string;
+    mode: Stage3DMode;
+  } | null>(null);
+  const [cutawayOverride, setCutawayOverride] = useState<{
+    presetId: string;
+    device: CutawayDeviceType;
+  } | null>(null);
   const [cutawayParams, setCutawayParams] = useState<CutawayDeviceParams>(DEFAULT_CUTAWAY_PARAMS);
+
+  const stageMode: Stage3DMode =
+    modeOverride?.presetId === preset.id
+      ? modeOverride.mode
+      : preset.id === 'lab06-stepdown-transformer'
+        ? 'cutaway'
+        : 'bench';
+
+  const cutawayDevice: CutawayDeviceType =
+    cutawayOverride?.presetId === preset.id
+      ? cutawayOverride.device
+      : preset.pairedCutawayDevice ?? 'transformer';
+
+  const setStageMode = useCallback(
+    (nextMode: Stage3DMode) => {
+      setModeOverride({ presetId: preset.id, mode: nextMode });
+    },
+    [preset.id],
+  );
+
+  const setCutawayDevice = useCallback(
+    (nextDevice: CutawayDeviceType) => {
+      setCutawayOverride({ presetId: preset.id, device: nextDevice });
+    },
+    [preset.id],
+  );
+
+  // Sync transformer turns ratio between Lab 06's T1 and 3D Cutaway params
+  const circuitTransformer = useMemo(
+    () => displayCircuit.components.find((c) => c.type === 'transformer'),
+    [displayCircuit.components],
+  );
+  const effectiveCutawayParams = useMemo<CutawayDeviceParams>(
+    () =>
+      circuitTransformer && circuitTransformer.type === 'transformer'
+        ? { ...cutawayParams, turnsRatio: circuitTransformer.turnsRatio }
+        : cutawayParams,
+    [circuitTransformer, cutawayParams],
+  );
 
   // X-Ray Casing Opacity: 100% = solid housing, 0% = completely peeled back clear X-Ray
   const [casingOpacityPct, setCasingOpacityPct] = useState<number>(45);
@@ -143,8 +196,15 @@ export function Stage3D({
     setCameraRequest((prev) => ({ preset: nextPreset, nonce: prev.nonce + 1 }));
   }, []);
 
+  const isPickingDiagnosis = Boolean(faultQuiz?.active && faultQuiz.pickingMode);
+
   const handleSelectComponent = useCallback(
     (componentId: string, clientX: number, clientY: number) => {
+      if (isPickingDiagnosis && onDiagnoseComponent) {
+        onDiagnoseComponent(componentId);
+        setSelectionState((prev) => ({ ...prev, presetId: preset.id, componentId: null }));
+        return;
+      }
       const rect = containerRef.current?.getBoundingClientRect();
       const x = rect && rect.width > 0 ? Math.min(Math.max((clientX - rect.left) / rect.width, 0.12), 0.88) : 0.72;
       const y = rect && rect.height > 0 ? Math.min(Math.max((clientY - rect.top) / rect.height, 0.15), 0.72) : 0.42;
@@ -154,7 +214,7 @@ export function Stage3D({
         anchorNorm: { x, y },
       });
     },
-    [preset.id],
+    [isPickingDiagnosis, onDiagnoseComponent, preset.id],
   );
 
   const handleClearSelection = useCallback(() => {
@@ -199,7 +259,9 @@ export function Stage3D({
   return (
     <main
       ref={containerRef}
-      className="flex-1 min-w-0 min-h-0 relative bg-[#11161C] overflow-hidden select-none"
+      className={`flex-1 min-w-0 min-h-0 relative bg-[#11161C] overflow-hidden select-none ${
+        isPickingDiagnosis ? 'cursor-crosshair ring-2 ring-inset ring-cyan-400/60' : ''
+      }`}
     >
       {/* WebGL Context Lost Recovery Overlay */}
       {contextLost ? (
@@ -248,7 +310,7 @@ export function Stage3D({
           <StudioScene
             stageMode={stageMode}
             cutawayDevice={cutawayDevice}
-            cutawayParams={cutawayParams}
+            cutawayParams={effectiveCutawayParams}
             cameraRequest={cameraRequest}
             casingOpacity={casingOpacityPct / 100}
             presetId={preset.id}
@@ -314,7 +376,7 @@ export function Stage3D({
             </button>
           </div>
 
-          {stageMode === 'bench' && faultInjection && (
+          {stageMode === 'bench' && faultInjection && !faultQuiz?.active && (
             <div className="px-2 py-1 rounded-md bg-red-950/90 border border-red-500/60 text-[10px] font-bold vb-mono text-red-200 flex items-center gap-1 shadow-md animate-pulse">
               <AlertTriangle size={11} className="text-red-400" />
               <span>FAULT INJECTED</span>
@@ -441,14 +503,17 @@ export function Stage3D({
               <div className="flex items-center gap-1 rounded-lg bg-[#121820]/88 backdrop-blur-md border border-slate-700/75 px-2 py-1 shadow-md w-fit">
                 <span className="text-[9.5px] vb-mono text-slate-400 mr-1">Ratio:</span>
                 {TURNS_RATIO_OPTIONS.map((opt) => {
-                  const active = Math.abs(cutawayParams.turnsRatio - opt.value) < 0.02;
+                  const active = Math.abs(effectiveCutawayParams.turnsRatio - opt.value) < 0.02;
                   return (
                     <button
                       key={opt.value}
                       type="button"
-                      onClick={() =>
-                        setCutawayParams((prev) => ({ ...prev, turnsRatio: opt.value }))
-                      }
+                      onClick={() => {
+                        setCutawayParams((prev) => ({ ...prev, turnsRatio: opt.value }));
+                        if (circuitTransformer) {
+                          onUpdateComponentOverride(circuitTransformer.id, { turnsRatio: opt.value });
+                        }
+                      }}
                       className={`px-1.5 py-0.5 rounded text-[9.5px] vb-mono border cursor-pointer transition-colors ${
                         active
                           ? 'bg-amber-500/20 text-amber-200 border-amber-400/60'
