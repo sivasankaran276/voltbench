@@ -124,6 +124,8 @@ export function ComponentQuickEdit({
 
   return (
     <aside
+      onPointerDown={(e) => e.stopPropagation()}
+      onPointerUp={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       style={{
         left: `clamp(12px, ${rawLeftPct.toFixed(1)}%, calc(100% - 268px))`,

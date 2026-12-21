@@ -207,34 +207,126 @@ export function clampDiyCoords(x: number, y: number): Point2D {
   };
 }
 
+export interface DiyPinWorldPosition {
+  x: number;
+  y: number;
+  dirX: number;
+  dirY: number;
+  pin: DiyPinDef;
+}
+
+export interface DiyCompiledNetlist {
+  /** Canonical Union-Find map from every valid pin/junction node ID to its merged net ID (`GND` or deterministic root). */
+  nodeToNet: Map<string, string>;
+  /** All member pin/junction node IDs in each canonical net, in deterministic order. */
+  netMembers: Map<string, string[]>;
+  /** Wires whose endpoints both resolve to existing component pins or junctions. */
+  validWires: DiyWire[];
+  /** Junctions referenced by at least one valid wire. */
+  activeJunctions: DiyJunction[];
+  /** True when at least one ground component exists in the circuit. */
+  hasGround: boolean;
+}
+
+function normalizeZero(n: number): number {
+  return n === 0 ? 0 : n;
+}
+
+export function normalizeDiyRotation(rotation: number): DiyRotation {
+  const mod = ((Math.round(rotation / 90) * 90) % 360 + 360) % 360;
+  if (mod === 90 || mod === 180 || mod === 270) return mod;
+  return 0;
+}
+
 export function rotateLocalPoint(dx: number, dy: number, rotation: DiyRotation): Point2D {
-  switch (rotation) {
+  switch (normalizeDiyRotation(rotation)) {
     case 90:
-      return { x: -dy, y: dx };
+      return { x: normalizeZero(-dy), y: normalizeZero(dx) };
     case 180:
-      return { x: -dx, y: -dy };
+      return { x: normalizeZero(-dx), y: normalizeZero(-dy) };
     case 270:
-      return { x: dy, y: -dx };
+      return { x: normalizeZero(dy), y: normalizeZero(-dx) };
     default:
-      return { x: dx, y: dy };
+      return { x: normalizeZero(dx), y: normalizeZero(dy) };
   }
+}
+
+/**
+ * Single source of truth for any DIY component terminal pin's world SVG coordinates
+ * and outward lead direction across 0°/90°/180°/270° rotations.
+ */
+export function getPinWorldPosition(
+  component: DiyPlacedComponent,
+  pinId: string,
+): DiyPinWorldPosition | null {
+  const defs = DIY_LOCAL_PINS[component.type];
+  const pin = defs.find((p) => p.pinId === pinId);
+  if (!pin) return null;
+  const rot = normalizeDiyRotation(component.rotation);
+  const off = rotateLocalPoint(pin.localX, pin.localY, rot);
+  const dir = rotateLocalPoint(pin.dirX, pin.dirY, rot);
+  return {
+    x: normalizeZero(component.x + off.x),
+    y: normalizeZero(component.y + off.y),
+    dirX: dir.x,
+    dirY: dir.y,
+    pin,
+  };
 }
 
 export function getDiyComponentPins(comp: DiyPlacedComponent): DiyWorldPin[] {
   const defs = DIY_LOCAL_PINS[comp.type];
-  return defs.map((pin) => {
-    const off = rotateLocalPoint(pin.localX, pin.localY, comp.rotation);
-    const dir = rotateLocalPoint(pin.dirX, pin.dirY, comp.rotation);
-    return {
+  const pins: DiyWorldPin[] = [];
+  for (const pin of defs) {
+    const world = getPinWorldPosition(comp, pin.pinId);
+    if (!world) continue;
+    pins.push({
       ...pin,
       componentId: comp.id,
       nodeId: `${comp.id}.${pin.pinId}`,
-      x: comp.x + off.x,
-      y: comp.y + off.y,
-      worldDirX: dir.x,
-      worldDirY: dir.y,
-    };
-  });
+      x: world.x,
+      y: world.y,
+      worldDirX: world.dirX,
+      worldDirY: world.dirY,
+    });
+  }
+  return pins;
+}
+
+export function areDiyEndpointsEqual(a: DiyWireEndpoint, b: DiyWireEndpoint): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'pin' && b.kind === 'pin') {
+    return a.componentId === b.componentId && a.pinId === b.pinId;
+  }
+  if (a.kind === 'junction' && b.kind === 'junction') {
+    return a.junctionId === b.junctionId;
+  }
+  return false;
+}
+
+export function isValidDiyEndpoint(
+  endpoint: DiyWireEndpoint,
+  components: readonly DiyPlacedComponent[],
+  junctions: readonly DiyJunction[],
+): boolean {
+  if (endpoint.kind === 'junction') {
+    return junctions.some((j) => j.id === endpoint.junctionId);
+  }
+  const comp = components.find((c) => c.id === endpoint.componentId);
+  if (!comp) return false;
+  return getPinWorldPosition(comp, endpoint.pinId) !== null;
+}
+
+export function hasDiyWireBetween(
+  wires: readonly DiyWire[],
+  from: DiyWireEndpoint,
+  to: DiyWireEndpoint,
+): boolean {
+  return wires.some(
+    (w) =>
+      (areDiyEndpointsEqual(w.from, from) && areDiyEndpointsEqual(w.to, to)) ||
+      (areDiyEndpointsEqual(w.from, to) && areDiyEndpointsEqual(w.to, from)),
+  );
 }
 
 export function getDiyEndpointNodeId(endpoint: DiyWireEndpoint): string {
@@ -255,13 +347,209 @@ export function resolveDiyEndpointPoint(
   }
   const comp = components.find((c) => c.id === endpoint.componentId);
   if (!comp) return null;
-  const pin = getDiyComponentPins(comp).find((p) => p.pinId === endpoint.pinId);
-  if (!pin) return null;
+  const world = getPinWorldPosition(comp, endpoint.pinId);
+  if (!world) return null;
   return {
-    pos: { x: pin.x, y: pin.y },
-    dirX: pin.worldDirX,
-    dirY: pin.worldDirY,
+    pos: { x: world.x, y: world.y },
+    dirX: world.dirX,
+    dirY: world.dirY,
   };
+}
+
+export function clampDiyJunctionCoords(x: number, y: number): Point2D {
+  return {
+    x: Math.min(Math.max(snapToDiyGrid(x), DIY_GRID_SIZE), DIY_VIEWBOX.width - DIY_GRID_SIZE),
+    y: Math.min(Math.max(snapToDiyGrid(y), DIY_GRID_SIZE), DIY_VIEWBOX.height - DIY_GRID_SIZE),
+  };
+}
+
+/**
+ * Adds a wire between two endpoints, rejecting self-wires, invalid endpoints,
+ * and duplicate identical wires (regardless of endpoint ordering).
+ */
+export function addDiyWireToState(
+  state: DiyCircuitState,
+  from: DiyWireEndpoint,
+  to: DiyWireEndpoint,
+): { state: DiyCircuitState; added: boolean; wire: DiyWire | null } {
+  if (areDiyEndpointsEqual(from, to)) {
+    return { state, added: false, wire: null };
+  }
+  if (
+    !isValidDiyEndpoint(from, state.components, state.junctions) ||
+    !isValidDiyEndpoint(to, state.components, state.junctions)
+  ) {
+    return { state, added: false, wire: null };
+  }
+  if (hasDiyWireBetween(state.wires, from, to)) {
+    return { state, added: false, wire: null };
+  }
+
+  const wire: DiyWire = {
+    id: nextDiyWireId(state.wires),
+    from: { ...from },
+    to: { ...to },
+  };
+  return {
+    state: {
+      ...state,
+      starterId: 'custom',
+      wires: [...state.wires, wire],
+    },
+    added: true,
+    wire,
+  };
+}
+
+/**
+ * Splits an existing wire at `(x, y)` via a shared T-junction solder dot
+ * and connects `from` to that junction.
+ */
+export function splitDiyWireAndConnectInState(
+  state: DiyCircuitState,
+  wireId: string,
+  x: number,
+  y: number,
+  from: DiyWireEndpoint,
+): { state: DiyCircuitState; added: boolean; junction: DiyJunction | null } {
+  const targetWire = state.wires.find((w) => w.id === wireId);
+  if (!targetWire) {
+    return { state, added: false, junction: null };
+  }
+  if (!isValidDiyEndpoint(from, state.components, state.junctions)) {
+    return { state, added: false, junction: null };
+  }
+  // Prevent degenerate self-loop when tapping directly onto a wire incident to `from`
+  if (areDiyEndpointsEqual(from, targetWire.from) || areDiyEndpointsEqual(from, targetWire.to)) {
+    return { state, added: false, junction: null };
+  }
+
+  const pos = clampDiyJunctionCoords(x, y);
+  const junctionId = nextDiyJunctionId(state.junctions);
+  const junction: DiyJunction = { id: junctionId, x: pos.x, y: pos.y };
+  const junctionEp: DiyWireEndpoint = { kind: 'junction', junctionId };
+
+  const remaining = state.wires.filter((w) => w.id !== wireId);
+  const wAId = nextDiyWireId(remaining);
+  const wA: DiyWire = { id: wAId, from: { ...targetWire.from }, to: junctionEp };
+  const wBId = nextDiyWireId([...remaining, wA]);
+  const wB: DiyWire = { id: wBId, from: junctionEp, to: { ...targetWire.to } };
+  const wCId = nextDiyWireId([...remaining, wA, wB]);
+  const wC: DiyWire = { id: wCId, from: { ...from }, to: junctionEp };
+
+  return {
+    state: {
+      ...state,
+      starterId: 'custom',
+      junctions: [...state.junctions, junction],
+      wires: [...remaining, wA, wB, wC],
+    },
+    added: true,
+    junction,
+  };
+}
+
+/**
+ * Iteratively cleans up orphaned wires, degree-0/degree-1 dangling junctions (and their
+ * stub wires), and collapses degree-2 pass-through junctions into unbroken wires without
+ * breaking any remaining connected branches.
+ */
+export function pruneDanglingJunctions(state: DiyCircuitState): DiyCircuitState {
+  let junctions = state.junctions.map((j) => ({ ...j }));
+  let wires = state.wires.filter(
+    (w) =>
+      !areDiyEndpointsEqual(w.from, w.to) &&
+      isValidDiyEndpoint(w.from, state.components, junctions) &&
+      isValidDiyEndpoint(w.to, state.components, junctions),
+  );
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const degree = new Map<string, DiyWire[]>();
+    for (const j of junctions) {
+      degree.set(j.id, []);
+    }
+    for (const w of wires) {
+      if (w.from.kind === 'junction') degree.get(w.from.junctionId)?.push(w);
+      if (w.to.kind === 'junction') degree.get(w.to.junctionId)?.push(w);
+    }
+
+    for (const j of junctions) {
+      const incident = degree.get(j.id) ?? [];
+      if (incident.length === 0) {
+        junctions = junctions.filter((item) => item.id !== j.id);
+        changed = true;
+        break;
+      }
+      if (incident.length === 1) {
+        const stubId = incident[0].id;
+        wires = wires.filter((w) => w.id !== stubId);
+        junctions = junctions.filter((item) => item.id !== j.id);
+        changed = true;
+        break;
+      }
+      if (incident.length === 2) {
+        const [w1, w2] = incident;
+        const ep1 =
+          w1.from.kind === 'junction' && w1.from.junctionId === j.id ? w1.to : w1.from;
+        const ep2 =
+          w2.from.kind === 'junction' && w2.from.junctionId === j.id ? w2.to : w2.from;
+        const withoutPair = wires.filter((w) => w.id !== w1.id && w.id !== w2.id);
+        if (!areDiyEndpointsEqual(ep1, ep2) && !hasDiyWireBetween(withoutPair, ep1, ep2)) {
+          withoutPair.push({ id: w1.id, from: { ...ep1 }, to: { ...ep2 } });
+        }
+        wires = withoutPair;
+        junctions = junctions.filter((item) => item.id !== j.id);
+        changed = true;
+        break;
+      }
+    }
+  }
+
+  return {
+    ...state,
+    wires,
+    junctions,
+  };
+}
+
+/**
+ * Deletes a placed component, removes all wires attached to its pins, and prunes
+ * any resulting dangling junctions without breaking other connected branches.
+ */
+export function deleteDiyComponentFromState(
+  state: DiyCircuitState,
+  componentId: string,
+): DiyCircuitState {
+  const nextComponents = state.components.filter((c) => c.id !== componentId);
+  const nextWires = state.wires.filter(
+    (w) =>
+      !(w.from.kind === 'pin' && w.from.componentId === componentId) &&
+      !(w.to.kind === 'pin' && w.to.componentId === componentId),
+  );
+  return pruneDanglingJunctions({
+    ...state,
+    starterId: 'custom',
+    components: nextComponents,
+    wires: nextWires,
+  });
+}
+
+/**
+ * Deletes a wire and prunes any dangling/redundant junctions without breaking
+ * other connected branches.
+ */
+export function deleteDiyWireFromState(
+  state: DiyCircuitState,
+  wireId: string,
+): DiyCircuitState {
+  const nextWires = state.wires.filter((w) => w.id !== wireId);
+  return pruneDanglingJunctions({
+    ...state,
+    starterId: 'custom',
+    wires: nextWires,
+  });
 }
 
 /**
@@ -439,9 +727,233 @@ function formatIndCompact(henries: number): string {
 }
 
 /**
+ * Deterministic Union-Find netlist compiler for DIY Sandbox circuits.
+ * Merges every valid wire binding (`pin <-> pin`, `pin <-> junction`, `junction <-> junction`)
+ * and all Ground references into canonical electrical nets.
+ */
+export function compileDiyNetlist(diy: DiyCircuitState): DiyCompiledNetlist {
+  const parent = new Map<string, string>();
+  const allNodes: string[] = [];
+  const registered = new Set<string>();
+
+  const register = (id: string) => {
+    if (!registered.has(id)) {
+      registered.add(id);
+      allNodes.push(id);
+      parent.set(id, id);
+    }
+  };
+
+  const find = (id: string): string => {
+    register(id);
+    let root = id;
+    while (parent.get(root) !== root) {
+      root = parent.get(root)!;
+    }
+    let cur = id;
+    while (cur !== root) {
+      const next = parent.get(cur)!;
+      parent.set(cur, root);
+      cur = next;
+    }
+    return root;
+  };
+
+  // Deterministic tie-breaking: always attach lexicographically larger root under smaller root
+  const union = (a: string, b: string) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra === rb) return;
+    if (ra < rb) {
+      parent.set(rb, ra);
+    } else {
+      parent.set(ra, rb);
+    }
+  };
+
+  // 1. Register all pins of placed components and collect ground seeds
+  const groundSeeds: string[] = [];
+  for (const placed of diy.components) {
+    for (const pin of DIY_LOCAL_PINS[placed.type]) {
+      const nodeId = `${placed.id}.${pin.pinId}`;
+      register(nodeId);
+      if (placed.type === 'ground') {
+        groundSeeds.push(nodeId);
+      }
+    }
+  }
+
+  // 2. Validate wires (only wires whose both endpoints exist in components/junctions)
+  const validWires: DiyWire[] = [];
+  const referencedJunctionIds = new Set<string>();
+  for (const w of diy.wires) {
+    if (areDiyEndpointsEqual(w.from, w.to)) continue;
+    if (
+      !isValidDiyEndpoint(w.from, diy.components, diy.junctions) ||
+      !isValidDiyEndpoint(w.to, diy.components, diy.junctions)
+    ) {
+      continue;
+    }
+    validWires.push(w);
+    if (w.from.kind === 'junction') referencedJunctionIds.add(w.from.junctionId);
+    if (w.to.kind === 'junction') referencedJunctionIds.add(w.to.junctionId);
+  }
+
+  // 3. Register active junctions (exclude zero-degree orphan junctions so they never cause floating faults)
+  const activeJunctions = diy.junctions.filter((j) => referencedJunctionIds.has(j.id));
+  for (const j of activeJunctions) {
+    register(`J_${j.id}`);
+  }
+
+  // 4. Union every valid wire binding (pin<->pin, pin<->junction, junction<->junction)
+  for (const w of validWires) {
+    union(getDiyEndpointNodeId(w.from), getDiyEndpointNodeId(w.to));
+  }
+
+  // 5. Union all ground symbols into a single canonical GND net
+  const hasGround = groundSeeds.length > 0;
+  let groundRoot: string | undefined;
+  if (hasGround) {
+    for (let i = 1; i < groundSeeds.length; i++) {
+      union(groundSeeds[0], groundSeeds[i]);
+    }
+    groundRoot = find(groundSeeds[0]);
+  }
+
+  // 6. Build deterministic nodeToNet and netMembers tables
+  const nodeToNet = new Map<string, string>();
+  const netMembers = new Map<string, string[]>();
+  for (const nodeId of allNodes) {
+    const root = find(nodeId);
+    const canonicalNet = hasGround && root === groundRoot ? 'GND' : root;
+    nodeToNet.set(nodeId, canonicalNet);
+    let members = netMembers.get(canonicalNet);
+    if (!members) {
+      members = [];
+      netMembers.set(canonicalNet, members);
+    }
+    members.push(nodeId);
+  }
+
+  return {
+    nodeToNet,
+    netMembers,
+    validWires,
+    activeJunctions,
+    hasGround,
+  };
+}
+
+/**
+ * Auto-assigns meaningful CH1/CH2 scope probes on Blank Canvas builds (or when a
+ * probed component is deleted) while preserving any valid user-assigned probes.
+ */
+export function inferDiyAutoProbes(
+  diy: DiyCircuitState,
+  currentCh1: ScopeProbeDef,
+  currentCh2: ScopeProbeDef,
+): { ch1Probe: ScopeProbeDef; ch2Probe: ScopeProbeDef; changed: boolean } {
+  const netlist = compileDiyNetlist(diy);
+  const wiredNodeIds = new Set<string>();
+  for (const w of netlist.validWires) {
+    wiredNodeIds.add(getDiyEndpointNodeId(w.from));
+    wiredNodeIds.add(getDiyEndpointNodeId(w.to));
+  }
+
+  const isProbeUsable = (probe: ScopeProbeDef): boolean => {
+    if (probe.posNode === 'gnd') {
+      return !probe.label.includes('Unassigned');
+    }
+    return netlist.nodeToNet.has(probe.posNode);
+  };
+
+  let nextCh1 = currentCh1;
+  let nextCh2 = currentCh2;
+
+  const ch1NeedsAuto = !isProbeUsable(currentCh1);
+  if (ch1NeedsAuto) {
+    const sourceComp = diy.components.find(
+      (c) =>
+        (c.type === 'dc_source' || c.type === 'ac_source') &&
+        wiredNodeIds.has(`${c.id}.pos`) &&
+        netlist.nodeToNet.get(`${c.id}.pos`) !== 'GND',
+    );
+    if (sourceComp) {
+      nextCh1 = { label: `${sourceComp.id}+`, posNode: `${sourceComp.id}.pos` };
+    } else {
+      const anyWired = Array.from(wiredNodeIds).find(
+        (id) => !id.startsWith('J_') && netlist.nodeToNet.get(id) !== 'GND',
+      );
+      nextCh1 = anyWired
+        ? { label: anyWired, posNode: anyWired }
+        : { label: 'CH1 (Unassigned)', posNode: 'gnd' };
+    }
+  }
+
+  const ch1Net = netlist.nodeToNet.get(nextCh1.posNode);
+  const ch2NeedsAuto = !isProbeUsable(currentCh2);
+  if (ch2NeedsAuto) {
+    const candidateSpecs: Array<{
+      type: ComponentType;
+      pinId: string;
+      suffix: string;
+    }> = [
+      { type: 'led', pinId: 'anode', suffix: 'A' },
+      { type: 'zener', pinId: 'cathode', suffix: 'K' },
+      { type: 'opamp', pinId: 'out', suffix: 'OUT' },
+      { type: 'potentiometer', pinId: 'wiper', suffix: 'W' },
+      { type: 'diode', pinId: 'cathode', suffix: 'K' },
+      { type: 'capacitor', pinId: 'a', suffix: '+' },
+      { type: 'resistor', pinId: 'b', suffix: 'B' },
+      { type: 'inductor', pinId: 'b', suffix: '2' },
+      { type: 'dc_motor', pinId: 'pos', suffix: '+' },
+      { type: 'transformer', pinId: 's1', suffix: 'S1' },
+      { type: 'relay', pinId: 'common', suffix: 'COM' },
+    ];
+
+    let found: ScopeProbeDef | null = null;
+    for (const spec of candidateSpecs) {
+      const match = diy.components.find((c) => {
+        if (c.type !== spec.type) return false;
+        const nodeId = `${c.id}.${spec.pinId}`;
+        if (!wiredNodeIds.has(nodeId)) return false;
+        const net = netlist.nodeToNet.get(nodeId);
+        return net !== undefined && net !== 'GND' && net !== ch1Net;
+      });
+      if (match) {
+        found = { label: `${match.id}.${spec.suffix}`, posNode: `${match.id}.${spec.pinId}` };
+        break;
+      }
+    }
+
+    if (!found) {
+      const anyOther = Array.from(wiredNodeIds).find((id) => {
+        if (id.startsWith('J_')) return false;
+        const net = netlist.nodeToNet.get(id);
+        return net !== undefined && net !== 'GND' && net !== ch1Net;
+      });
+      if (anyOther) {
+        found = { label: anyOther, posNode: anyOther };
+      }
+    }
+
+    nextCh2 = found ?? { label: 'CH2 (Unassigned)', posNode: 'gnd' };
+  }
+
+  const changed =
+    nextCh1.posNode !== currentCh1.posNode ||
+    nextCh1.label !== currentCh1.label ||
+    nextCh2.posNode !== currentCh2.posNode ||
+    nextCh2.label !== currentCh2.label;
+
+  return { ch1Probe: nextCh1, ch2Probe: nextCh2, changed };
+}
+
+/**
  * Compiles a visual DIY Sandbox circuit into a pure MNA-ready engine `Circuit`.
  */
 export function compileDiyCircuit(diy: DiyCircuitState): Circuit {
+  const netlist = compileDiyNetlist(diy);
   const components: CircuitComponent[] = [];
   const nodes: CircuitNode[] = [];
 
@@ -648,11 +1160,11 @@ export function compileDiyCircuit(diy: DiyCircuitState): Circuit {
     }
   }
 
-  for (const j of diy.junctions) {
+  for (const j of netlist.activeJunctions) {
     nodes.push({ id: `J_${j.id}`, label: `Node ${j.id}` });
   }
 
-  const wires: Wire[] = diy.wires.map((w) => ({
+  const wires: Wire[] = netlist.validWires.map((w) => ({
     id: w.id,
     from: getDiyEndpointNodeId(w.from),
     to: getDiyEndpointNodeId(w.to),

@@ -14,9 +14,11 @@ import {
   DIY_GRID_SIZE,
   DIY_STARTERS,
   DIY_VIEWBOX,
+  areDiyEndpointsEqual,
   clampDiyCoords,
   getDiyComponentPins,
   getDiyEndpointNodeId,
+  hasDiyWireBetween,
   resolveDiyEndpointPoint,
   routeOrthogonalWire,
   snapToDiyGrid,
@@ -46,6 +48,7 @@ import {
   formatPower,
   formatResistance,
   getNodeTelemetry,
+  screenToSvg,
   voltageToColor,
 } from './utils';
 
@@ -81,6 +84,13 @@ export interface DiyEditorStageProps {
 const SVG_MONO_FONT = "'JetBrains Mono', ui-monospace, Consolas, monospace";
 const SVG_TABULAR_STYLE = { fontVariantNumeric: 'tabular-nums' } as const;
 
+const PIN_HIT_RADIUS = 16;
+const JUNCTION_HIT_RADIUS = 15;
+const PIN_SNAP_RADIUS = 18;
+const WIRE_SNAP_RADIUS = 14;
+const COMPONENT_DRAG_THRESHOLD_PX = 4;
+const WIRE_DRAG_THRESHOLD_PX = 7;
+
 const LED_FILL_COLOR: Record<string, { stroke: string; glow: string }> = {
   red: { stroke: '#f87171', glow: 'rgba(239, 68, 68, 0.36)' },
   green: { stroke: '#4ade80', glow: 'rgba(34, 197, 94, 0.34)' },
@@ -88,15 +98,70 @@ const LED_FILL_COLOR: Record<string, { stroke: string; glow: string }> = {
   cyan: { stroke: '#38bdf8', glow: 'rgba(56, 189, 248, 0.34)' },
 };
 
-function endpointsEqual(a: DiyWireEndpoint, b: DiyWireEndpoint): boolean {
-  if (a.kind !== b.kind) return false;
-  if (a.kind === 'pin' && b.kind === 'pin') {
-    return a.componentId === b.componentId && a.pinId === b.pinId;
+type WireSnapTarget =
+  | {
+      kind: 'endpoint';
+      endpoint: DiyWireEndpoint;
+      pos: Point2D;
+      dirX: number;
+      dirY: number;
+      label: string;
+    }
+  | {
+      kind: 'wire';
+      wireId: string;
+      pos: Point2D;
+    };
+
+/**
+ * Projects a cursor SVG point onto the closest segment of an orthogonal wire polyline
+ * and snaps the junction cleanly onto the 20 px grid along that segment's axis.
+ */
+function projectPointToOrthogonalPolyline(
+  pt: Point2D,
+  polyline: readonly Point2D[],
+): { point: Point2D; dist: number } | null {
+  let bestDist = Infinity;
+  let bestPoint: Point2D | null = null;
+
+  for (let i = 0; i < polyline.length - 1; i++) {
+    const a = polyline[i];
+    const b = polyline[i + 1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq < 1e-6) continue;
+
+    const t = Math.min(Math.max(((pt.x - a.x) * dx + (pt.y - a.y) * dy) / lenSq, 0), 1);
+    const projX = a.x + t * dx;
+    const projY = a.y + t * dy;
+    const dist = Math.hypot(pt.x - projX, pt.y - projY);
+
+    if (dist < bestDist) {
+      bestDist = dist;
+      let snapped: Point2D;
+      if (Math.abs(dy) < 0.5) {
+        const minX = Math.min(a.x, b.x);
+        const maxX = Math.max(a.x, b.x);
+        snapped = {
+          x: Math.min(Math.max(snapToDiyGrid(projX), minX), maxX),
+          y: Math.round(a.y),
+        };
+      } else if (Math.abs(dx) < 0.5) {
+        const minY = Math.min(a.y, b.y);
+        const maxY = Math.max(a.y, b.y);
+        snapped = {
+          x: Math.round(a.x),
+          y: Math.min(Math.max(snapToDiyGrid(projY), minY), maxY),
+        };
+      } else {
+        snapped = clampDiyCoords(projX, projY);
+      }
+      bestPoint = snapped;
+    }
   }
-  if (a.kind === 'junction' && b.kind === 'junction') {
-    return a.junctionId === b.junctionId;
-  }
-  return false;
+
+  return bestPoint ? { point: bestPoint, dist: bestDist } : null;
 }
 
 function inferWireCurrentSource(
@@ -245,26 +310,30 @@ function DiyComponentGlyph({
         </circle>
       )}
 
-      {/* Selection ring */}
-      {selected && !ghost && (
-        <rect
-          x="-46"
-          y="-34"
-          width="92"
-          height="68"
-          rx="10"
-          fill="rgba(34, 211, 238, 0.08)"
-          stroke="#22d3ee"
-          strokeWidth="1.4"
-          strokeDasharray="4 3"
-          pointerEvents="none"
-        />
-      )}
-
       {/* Rotated Symbol Body */}
       <g transform={`rotate(${comp.rotation})`}>
-        {/* Generous transparent hit target for effortless click & drag */}
-        <rect x="-34" y="-32" width="68" height="64" rx="6" fill="transparent" />
+        {/* Selection ring aligned to rotated component body */}
+        {selected && !ghost && (
+          <rect
+            x={comp.type === 'ground' ? -28 : -44}
+            y={comp.type === 'ground' ? -10 : -32}
+            width={comp.type === 'ground' ? 56 : 88}
+            height={comp.type === 'ground' ? 36 : 64}
+            rx="10"
+            fill="rgba(34, 211, 238, 0.08)"
+            stroke="#22d3ee"
+            strokeWidth="1.4"
+            strokeDasharray="4 3"
+            pointerEvents="none"
+          />
+        )}
+
+        {/* Transparent body hit target sized to stay clear of terminal pin hit circles */}
+        {comp.type === 'ground' ? (
+          <rect x="-22" y="-4" width="44" height="28" rx="6" fill="transparent" />
+        ) : (
+          <rect x="-28" y="-26" width="56" height="52" rx="6" fill="transparent" />
+        )}
 
         {comp.type === 'ground' && (
           <>
@@ -720,6 +789,23 @@ export function DiyEditorStage({
     hasMoved: boolean;
   } | null>(null);
 
+  const wireGestureRef = useRef<{
+    origin: DiyWireEndpoint;
+    startClientX: number;
+    startClientY: number;
+    isPressing: boolean;
+    hasDragged: boolean;
+  } | null>(null);
+
+  const suppressNextCanvasClickRef = useRef(false);
+
+  const markSuppressCanvasClick = useCallback(() => {
+    suppressNextCanvasClickRef.current = true;
+    window.setTimeout(() => {
+      suppressNextCanvasClickRef.current = false;
+    }, 0);
+  }, []);
+
   // Guard stale selection IDs if component/wire was deleted or starter changed
   const activeSelectedCompId = useMemo(
     () => (diyState.components.some((c) => c.id === selectedComponentId) ? selectedComponentId : null),
@@ -730,27 +816,12 @@ export function DiyEditorStage({
     [diyState.wires, selectedWireId],
   );
 
-  // Convert client mouse/pointer coordinates cleanly into SVG viewBox coordinates
-  const clientToSvgPoint = useCallback((clientX: number, clientY: number): Point2D => {
-    const svg = svgRef.current;
-    if (!svg) return { x: 500, y: 280 };
-    const ctm = svg.getScreenCTM();
-    if (ctm) {
-      const pt = svg.createSVGPoint();
-      pt.x = clientX;
-      pt.y = clientY;
-      const transformed = pt.matrixTransform(ctm.inverse());
-      return { x: transformed.x, y: transformed.y };
-    }
-    const rect = svg.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return { x: 500, y: 280 };
-    return {
-      x: ((clientX - rect.left) / rect.width) * DIY_VIEWBOX.width,
-      y: ((clientY - rect.top) / rect.height) * DIY_VIEWBOX.height,
-    };
+  // Exact DOMPoint + inverse CTM conversion
+  const clientToSvgPoint = useCallback((clientX: number, clientY: number): Point2D | null => {
+    return screenToSvg(svgRef.current, clientX, clientY);
   }, []);
 
-  // Precompute all component world pins
+  // Precompute all component world pins from the centralized getPinWorldPosition helper
   const allPins = useMemo(
     () => diyState.components.flatMap((comp) => getDiyComponentPins(comp)),
     [diyState.components],
@@ -770,6 +841,7 @@ export function DiyEditorStage({
           { x: toRes.dirX, y: toRes.dirY },
         );
         const nodeId = getDiyEndpointNodeId(wire.from);
+        const toNodeId = getDiyEndpointNodeId(wire.to);
         const flowSource = inferWireCurrentSource(wire, diyState.components);
         const midpoint = getPolylineMidpoint(points);
         return {
@@ -777,12 +849,110 @@ export function DiyEditorStage({
           points,
           pathD: polylineToSvgPath(points),
           nodeId,
+          toNodeId,
           midpoint,
           ...flowSource,
         };
       })
       .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
   }, [diyState.components, diyState.junctions, diyState.wires]);
+
+  // Magnetic snap resolver: pins & junctions within 18 SVG units take priority over wire T-junctions (14 SVG units)
+  const findMagneticSnapTarget = useCallback(
+    (pt: Point2D, origin: DiyWireEndpoint): WireSnapTarget | null => {
+      let bestEndpoint: WireSnapTarget | null = null;
+      let bestEndpointDist = PIN_SNAP_RADIUS;
+
+      for (const pin of allPins) {
+        const ep: DiyWireEndpoint = {
+          kind: 'pin',
+          componentId: pin.componentId,
+          pinId: pin.pinId,
+        };
+        if (areDiyEndpointsEqual(origin, ep)) continue;
+        if (hasDiyWireBetween(diyState.wires, origin, ep)) continue;
+        const dist = Math.hypot(pt.x - pin.x, pt.y - pin.y);
+        if (dist <= bestEndpointDist) {
+          bestEndpointDist = dist;
+          bestEndpoint = {
+            kind: 'endpoint',
+            endpoint: ep,
+            pos: { x: pin.x, y: pin.y },
+            dirX: pin.worldDirX,
+            dirY: pin.worldDirY,
+            label: `${pin.componentId}.${pin.label}`,
+          };
+        }
+      }
+
+      for (const j of diyState.junctions) {
+        const ep: DiyWireEndpoint = { kind: 'junction', junctionId: j.id };
+        if (areDiyEndpointsEqual(origin, ep)) continue;
+        if (hasDiyWireBetween(diyState.wires, origin, ep)) continue;
+        const dist = Math.hypot(pt.x - j.x, pt.y - j.y);
+        if (dist <= bestEndpointDist) {
+          bestEndpointDist = dist;
+          bestEndpoint = {
+            kind: 'endpoint',
+            endpoint: ep,
+            pos: { x: j.x, y: j.y },
+            dirX: 0,
+            dirY: 0,
+            label: `Node ${j.id}`,
+          };
+        }
+      }
+
+      if (bestEndpoint) return bestEndpoint;
+
+      // Priority 2: Snap onto an existing wire segment to form a T-junction
+      let bestWireTarget: WireSnapTarget | null = null;
+      let bestWireDist = WIRE_SNAP_RADIUS;
+
+      for (const entry of routedWires) {
+        if (
+          areDiyEndpointsEqual(entry.wire.from, origin) ||
+          areDiyEndpointsEqual(entry.wire.to, origin)
+        ) {
+          continue;
+        }
+        const projected = projectPointToOrthogonalPolyline(pt, entry.points);
+        if (projected && projected.dist <= bestWireDist) {
+          bestWireDist = projected.dist;
+          bestWireTarget = {
+            kind: 'wire',
+            wireId: entry.wire.id,
+            pos: projected.point,
+          };
+        }
+      }
+
+      return bestWireTarget;
+    },
+    [allPins, diyState.junctions, diyState.wires, routedWires],
+  );
+
+  // Release any active drag/wire gesture cleanly if pointer is released outside the SVG
+  useEffect(() => {
+    const onWindowPointerEnd = () => {
+      if (dragRef.current) {
+        dragRef.current = null;
+      }
+      if (wireGestureRef.current?.isPressing) {
+        const dragged = wireGestureRef.current.hasDragged;
+        wireGestureRef.current = null;
+        if (dragged) {
+          setWireStart(null);
+        }
+      }
+    };
+    window.addEventListener('pointerup', onWindowPointerEnd);
+    window.addEventListener('pointercancel', onWindowPointerEnd);
+    return () => {
+      window.removeEventListener('pointerup', onWindowPointerEnd);
+      window.removeEventListener('pointercancel', onWindowPointerEnd);
+    };
+  }, []);
 
   // 60fps current-flow tracks for all routed DIY wires
   const flowTracks = useMemo<FlowTrack[]>(() => {
@@ -822,7 +992,9 @@ export function DiyEditorStage({
 
       if (event.key === 'Escape') {
         if (wireStart) {
+          // Cancel in-progress wire cleanly without losing current component/wire selection
           setWireStart(null);
+          wireGestureRef.current = null;
           return;
         }
         if (wireToolActive) {
@@ -903,21 +1075,35 @@ export function DiyEditorStage({
     wireToolActive,
   ]);
 
+  // Active magnetic snap target while wiring
+  const activeSnapTarget = useMemo<WireSnapTarget | null>(() => {
+    if (!wireStart) return null;
+    return findMagneticSnapTarget(cursorSvg, wireStart);
+  }, [cursorSvg, findMagneticSnapTarget, wireStart]);
+
   // Wire preview polyline while user is routing from a pin/junction
   const wirePreviewPath = useMemo(() => {
     if (!wireStart) return null;
     const startRes = resolveDiyEndpointPoint(wireStart, diyState.components, diyState.junctions);
     if (!startRes) return null;
-    const targetPt = {
-      x: snapToDiyGrid(cursorSvg.x),
-      y: snapToDiyGrid(cursorSvg.y),
-    };
-    const pts = routeOrthogonalWire(startRes.pos, targetPt, {
-      x: startRes.dirX,
-      y: startRes.dirY,
-    });
+    const targetPt = activeSnapTarget
+      ? activeSnapTarget.pos
+      : {
+          x: snapToDiyGrid(cursorSvg.x),
+          y: snapToDiyGrid(cursorSvg.y),
+        };
+    const targetDir =
+      activeSnapTarget?.kind === 'endpoint'
+        ? { x: activeSnapTarget.dirX, y: activeSnapTarget.dirY }
+        : undefined;
+    const pts = routeOrthogonalWire(
+      startRes.pos,
+      targetPt,
+      { x: startRes.dirX, y: startRes.dirY },
+      targetDir,
+    );
     return polylineToSvgPath(pts);
-  }, [cursorSvg.x, cursorSvg.y, diyState.components, diyState.junctions, wireStart]);
+  }, [activeSnapTarget, cursorSvg.x, cursorSvg.y, diyState.components, diyState.junctions, wireStart]);
 
   // Ghost preview component when placing from Parts drawer
   const ghostComponent = useMemo<DiyPlacedComponent | null>(() => {
@@ -933,15 +1119,51 @@ export function DiyEditorStage({
     };
   }, [cursorSvg.x, cursorSvg.y, pointerInCanvas, selectedDrawerItem, wireStart]);
 
+  const commitWireToSnapTarget = useCallback(
+    (origin: DiyWireEndpoint, snap: WireSnapTarget | null) => {
+      if (!snap) return;
+      if (snap.kind === 'endpoint') {
+        onAddWire(origin, snap.endpoint);
+      } else {
+        onSplitWireAndConnect(snap.wireId, snap.pos.x, snap.pos.y, origin);
+      }
+    },
+    [onAddWire, onSplitWireAndConnect],
+  );
+
+  const handleSvgPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (e.button !== 0) return;
+    if (!wireStart) return;
+    const pt = clientToSvgPoint(e.clientX, e.clientY);
+    if (pt) {
+      const snap = findMagneticSnapTarget(pt, wireStart);
+      commitWireToSnapTarget(wireStart, snap);
+    }
+    setWireStart(null);
+    wireGestureRef.current = null;
+    markSuppressCanvasClick();
+  };
+
   const handleSvgPointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
     const pt = clientToSvgPoint(e.clientX, e.clientY);
+    if (!pt) return;
     setCursorSvg(pt);
     setPointerInCanvas(true);
+
+    if (wireGestureRef.current?.isPressing && !wireGestureRef.current.hasDragged) {
+      const distPx = Math.hypot(
+        e.clientX - wireGestureRef.current.startClientX,
+        e.clientY - wireGestureRef.current.startClientY,
+      );
+      if (distPx >= WIRE_DRAG_THRESHOLD_PX) {
+        wireGestureRef.current.hasDragged = true;
+      }
+    }
 
     if (dragRef.current) {
       const drag = dragRef.current;
       const distPx = Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY);
-      if (!drag.hasMoved && distPx >= 4) {
+      if (!drag.hasMoved && distPx >= COMPONENT_DRAG_THRESHOLD_PX) {
         drag.hasMoved = true;
         onStartMoveComponent();
       }
@@ -952,7 +1174,21 @@ export function DiyEditorStage({
     }
   };
 
-  const handleSvgPointerUp = () => {
+  const handleSvgPointerUp = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (wireGestureRef.current?.isPressing) {
+      const gesture = wireGestureRef.current;
+      wireGestureRef.current = null;
+      if (gesture.hasDragged) {
+        const pt = clientToSvgPoint(e.clientX, e.clientY);
+        const snap = pt ? findMagneticSnapTarget(pt, gesture.origin) : null;
+        commitWireToSnapTarget(gesture.origin, snap);
+        setWireStart(null);
+      }
+      // If not dragged (< WIRE_DRAG_THRESHOLD_PX), keep `wireStart` active for click-click wiring
+      markSuppressCanvasClick();
+      return;
+    }
+
     if (dragRef.current) {
       const drag = dragRef.current;
       dragRef.current = null;
@@ -960,16 +1196,23 @@ export function DiyEditorStage({
         setSelectedComponentId(drag.componentId);
         setSelectedWireId(null);
       }
+      markSuppressCanvasClick();
     }
   };
 
   const handleCanvasClick = (e: ReactMouseEvent<SVGSVGElement>) => {
+    if (suppressNextCanvasClickRef.current) {
+      suppressNextCanvasClickRef.current = false;
+      return;
+    }
     if (wireStart) {
       setWireStart(null);
+      wireGestureRef.current = null;
       return;
     }
     if (selectedDrawerItem) {
       const pt = clientToSvgPoint(e.clientX, e.clientY);
+      if (!pt) return;
       const snapped = clampDiyCoords(pt.x, pt.y);
       const placedId = onPlaceComponent(selectedDrawerItem.componentType, snapped.x, snapped.y);
       setSelectedComponentId(placedId);
@@ -980,37 +1223,101 @@ export function DiyEditorStage({
     setSelectedWireId(null);
   };
 
-  const handlePinClick = (e: ReactMouseEvent, endpoint: DiyWireEndpoint) => {
+  const handleEndpointPointerDown = (e: ReactPointerEvent, endpoint: DiyWireEndpoint) => {
     e.stopPropagation();
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragRef.current = null;
     if (selectedDrawerItem) {
       onClearDrawerItem();
     }
-    setSelectedComponentId(null);
-    setSelectedWireId(null);
+
+    const pt = clientToSvgPoint(e.clientX, e.clientY);
+    if (pt) {
+      setCursorSvg(pt);
+    }
 
     if (!wireStart) {
       setWireStart(endpoint);
+      wireGestureRef.current = {
+        origin: endpoint,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        isPressing: true,
+        hasDragged: false,
+      };
       return;
     }
 
-    if (endpointsEqual(wireStart, endpoint)) {
+    // Second click in Click-Click mode
+    if (areDiyEndpointsEqual(wireStart, endpoint)) {
       setWireStart(null);
+      wireGestureRef.current = null;
+      markSuppressCanvasClick();
       return;
     }
 
     onAddWire(wireStart, endpoint);
     setWireStart(null);
+    wireGestureRef.current = null;
+    markSuppressCanvasClick();
+  };
+
+  const handleEndpointPointerUp = (e: ReactPointerEvent, endpoint: DiyWireEndpoint) => {
+    e.stopPropagation();
+    const gesture = wireGestureRef.current;
+    if (!gesture || !gesture.isPressing) return;
+    wireGestureRef.current = null;
+
+    if (areDiyEndpointsEqual(gesture.origin, endpoint)) {
+      // Quick click on starting pin transitions cleanly into Click-Click mode;
+      // dragging away and back onto the same pin cancels cleanly.
+      if (gesture.hasDragged) {
+        setWireStart(null);
+      }
+      markSuppressCanvasClick();
+      return;
+    }
+
+    // Press-Drag-Release completed on destination pin/junction
+    onAddWire(gesture.origin, endpoint);
+    setWireStart(null);
+    markSuppressCanvasClick();
+  };
+
+  const handleEndpointClick = (e: ReactMouseEvent) => {
+    e.stopPropagation();
+  };
+
+  const handleWirePointerDown = (e: ReactPointerEvent, wireId: string) => {
+    if (e.button !== 0) return;
+    if (!wireStart) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const pt = clientToSvgPoint(e.clientX, e.clientY);
+    if (pt) {
+      const snap = findMagneticSnapTarget(pt, wireStart);
+      if (snap) {
+        commitWireToSnapTarget(wireStart, snap);
+      } else {
+        const entry = routedWires.find((item) => item.wire.id === wireId);
+        const projected = entry ? projectPointToOrthogonalPolyline(pt, entry.points) : null;
+        const splitPt = projected ? projected.point : clampDiyCoords(pt.x, pt.y);
+        onSplitWireAndConnect(wireId, splitPt.x, splitPt.y, wireStart);
+      }
+    }
+    setWireStart(null);
+    wireGestureRef.current = null;
+    markSuppressCanvasClick();
   };
 
   const handleWireClick = (e: ReactMouseEvent, wireId: string) => {
     e.stopPropagation();
-    if (wireStart) {
-      const pt = clientToSvgPoint(e.clientX, e.clientY);
-      const snapped = clampDiyCoords(pt.x, pt.y);
-      onSplitWireAndConnect(wireId, snapped.x, snapped.y, wireStart);
-      setWireStart(null);
+    if (suppressNextCanvasClickRef.current) {
+      suppressNextCanvasClickRef.current = false;
       return;
     }
+    if (wireStart) return;
     if (selectedDrawerItem) {
       onClearDrawerItem();
     }
@@ -1019,10 +1326,15 @@ export function DiyEditorStage({
   };
 
   const handleComponentPointerDown = (e: ReactPointerEvent, comp: DiyPlacedComponent) => {
+    if (e.button !== 0) return;
+    if (wireStart) {
+      // Let active wiring complete/snap on SVG pointerDown without selecting or dragging the component
+      return;
+    }
     e.stopPropagation();
-    if (wireStart || wireToolActive) return;
-    if (selectedDrawerItem) return;
+    if (wireToolActive || selectedDrawerItem) return;
     const pt = clientToSvgPoint(e.clientX, e.clientY);
+    if (!pt) return;
     dragRef.current = {
       componentId: comp.id,
       startClientX: e.clientX,
@@ -1108,7 +1420,7 @@ export function DiyEditorStage({
         <div className="flex items-center gap-2 text-[10px] font-mono-tabular text-[#94A3B8]">
           {wireStart ? (
             <span className="px-2 py-0.5 rounded bg-cyan-950/85 border border-cyan-400/55 text-cyan-200 font-semibold">
-              Click destination pin or wire · Esc to cancel
+              Click or release on pin/wire · Esc or Right-Click to cancel
             </span>
           ) : selectedDrawerItem ? (
             <span className="px-2 py-0.5 rounded bg-cyan-950/85 border border-cyan-400/55 text-cyan-200 font-semibold">
@@ -1116,7 +1428,7 @@ export function DiyEditorStage({
             </span>
           ) : (
             <span className="hidden md:inline text-[#64748B]">
-              Drag parts · Click pins to wire · R rotate · Del remove
+              Drag parts · Click or drag pins to wire · R rotate · Del remove
             </span>
           )}
           <span className="px-2 py-0.5 rounded bg-[#0d131a] border border-slate-800 text-[#CBD5E1]">
@@ -1129,6 +1441,8 @@ export function DiyEditorStage({
       <div className="flex-1 min-h-0 relative overflow-hidden flex items-center justify-center p-1.5 sm:p-2">
         {/* Compact Floating Editor Toolbar (Top-Left) */}
         <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
           className="absolute top-2.5 left-3 z-20 flex items-center gap-1 p-1 rounded-lg bg-[#141c25]/92 backdrop-blur-md border border-slate-700/80 shadow-[0_10px_28px_rgba(0,0,0,0.55)]"
         >
@@ -1233,6 +1547,8 @@ export function DiyEditorStage({
 
         {/* Top-Right Current Flow Direction Pill */}
         <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
           className="absolute top-2.5 right-3 z-20"
         >
@@ -1277,18 +1593,24 @@ export function DiyEditorStage({
           ref={svgRef}
           data-voltbench-stage-svg="true"
           viewBox={`0 0 ${DIY_VIEWBOX.width} ${DIY_VIEWBOX.height}`}
-          className={`w-full h-full max-w-[1160px] rounded-xl border border-slate-800/90 bg-[#0d1218] shadow-[inset_0_0_40px_rgba(0,0,0,0.65)] ${cursorClass}`}
+          className={`w-full h-full max-w-[1160px] rounded-xl border border-slate-800/90 bg-[#0d1218] shadow-[inset_0_0_40px_rgba(0,0,0,0.65)] touch-none ${cursorClass}`}
+          onPointerDown={handleSvgPointerDown}
           onPointerMove={handleSvgPointerMove}
           onPointerUp={handleSvgPointerUp}
           onPointerLeave={() => {
             setPointerInCanvas(false);
-            dragRef.current = null;
           }}
           onClick={handleCanvasClick}
           onContextMenu={(e) => {
-            if (wireStart || selectedDrawerItem) {
+            if (wireStart) {
+              // Cancel in-progress wire without losing component/wire selection
               e.preventDefault();
               setWireStart(null);
+              wireGestureRef.current = null;
+              return;
+            }
+            if (selectedDrawerItem) {
+              e.preventDefault();
               onClearDrawerItem();
             }
           }}
@@ -1367,36 +1689,43 @@ export function DiyEditorStage({
               const strokeColor = voltageToColor(voltage, isGround);
               const isSelected = activeSelectedWireId === entry.wire.id;
               const isHovered = hoveredWireId === entry.wire.id;
-              const isCh1 = ch1Probe.posNode === entry.nodeId;
-              const isCh2 = ch2Probe.posNode === entry.nodeId;
+              const isSnapWire =
+                activeSnapTarget?.kind === 'wire' && activeSnapTarget.wireId === entry.wire.id;
+              const isCh1 =
+                ch1Probe.posNode !== 'gnd' &&
+                (ch1Probe.posNode === entry.nodeId || ch1Probe.posNode === entry.toNodeId);
+              const isCh2 =
+                ch2Probe.posNode !== 'gnd' &&
+                (ch2Probe.posNode === entry.nodeId || ch2Probe.posNode === entry.toNodeId);
 
               return (
                 <g
                   key={entry.wire.id}
-                  onMouseEnter={() => setHoveredWireId(entry.wire.id)}
-                  onMouseLeave={() => setHoveredWireId((prev) => (prev === entry.wire.id ? null : prev))}
+                  onPointerEnter={() => setHoveredWireId(entry.wire.id)}
+                  onPointerLeave={() => setHoveredWireId((prev) => (prev === entry.wire.id ? null : prev))}
+                  onPointerDown={(e) => handleWirePointerDown(e, entry.wire.id)}
                   onClick={(e) => handleWireClick(e, entry.wire.id)}
-                  className="cursor-pointer"
+                  className={wireStart ? 'cursor-crosshair' : 'cursor-pointer'}
                 >
                   {/* Generous invisible hit area */}
                   <path d={entry.pathD} fill="none" stroke="transparent" strokeWidth="14" />
-                  {/* Selection / hover glow */}
-                  {(isSelected || isHovered) && (
+                  {/* Selection / hover / T-junction snap glow */}
+                  {(isSelected || isHovered || isSnapWire) && (
                     <path
                       d={entry.pathD}
                       fill="none"
-                      stroke={isSelected ? '#22d3ee' : '#67e8f9'}
-                      strokeWidth={isSelected ? 7 : 5}
+                      stroke={isSnapWire ? '#39ff9c' : isSelected ? '#22d3ee' : '#67e8f9'}
+                      strokeWidth={isSelected || isSnapWire ? 7 : 5}
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      opacity={isSelected ? 0.36 : 0.22}
+                      opacity={isSelected || isSnapWire ? 0.38 : 0.22}
                     />
                   )}
                   {/* Main live voltage-colored conductor */}
                   <path
                     d={entry.pathD}
                     fill="none"
-                    stroke={isSelected ? '#22d3ee' : strokeColor}
+                    stroke={isSnapWire ? '#39ff9c' : isSelected ? '#22d3ee' : strokeColor}
                     strokeWidth={isSelected ? 3.2 : 2.6}
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -1435,58 +1764,6 @@ export function DiyEditorStage({
           {/* 60fps Animated Current Dots Layer (Zero React Re-Renders) */}
           <g ref={flowLayerRef} pointerEvents="none" />
 
-          {/* In-Progress Orthogonal Wire Preview */}
-          {wirePreviewPath && (
-            <path
-              d={wirePreviewPath}
-              fill="none"
-              stroke="#22d3ee"
-              strokeWidth="2.4"
-              strokeDasharray="6 4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              pointerEvents="none"
-            />
-          )}
-
-          {/* Solder Junction Dots */}
-          <g className="diy-junctions-layer">
-            {diyState.junctions.map((j) => {
-              const ep: DiyWireEndpoint = { kind: 'junction', junctionId: j.id };
-              const pinKey = `J:${j.id}`;
-              const isHover = hoveredPinKey === pinKey;
-              const isStart = wireStart !== null && endpointsEqual(wireStart, ep);
-              const nodeId = getDiyEndpointNodeId(ep);
-              const v = result.nodeVoltages[nodeId] ?? 0;
-              const isGnd = result.nodes[nodeId]?.isGround === true;
-              const color = voltageToColor(v, isGnd);
-
-              return (
-                <g
-                  key={j.id}
-                  transform={`translate(${j.x}, ${j.y})`}
-                  onMouseEnter={() => setHoveredPinKey(pinKey)}
-                  onMouseLeave={() => setHoveredPinKey((prev) => (prev === pinKey ? null : prev))}
-                  onClick={(e) => handlePinClick(e, ep)}
-                  className="cursor-crosshair"
-                >
-                  <circle cx="0" cy="0" r="11" fill="transparent" />
-                  {(isHover || isStart) && (
-                    <circle
-                      cx="0"
-                      cy="0"
-                      r="9.5"
-                      fill="rgba(34, 211, 238, 0.2)"
-                      stroke="#22d3ee"
-                      strokeWidth="1.5"
-                    />
-                  )}
-                  <circle cx="0" cy="0" r="4.5" fill={color} stroke="#0f172a" strokeWidth="1.2" />
-                </g>
-              );
-            })}
-          </g>
-
           {/* Ghost Placement Preview */}
           {ghostComponent && (
             <g transform={`translate(${ghostComponent.x}, ${ghostComponent.y})`} pointerEvents="none">
@@ -1494,7 +1771,7 @@ export function DiyEditorStage({
             </g>
           )}
 
-          {/* Placed DIY Components */}
+          {/* Placed DIY Components (layered BELOW interactive pins & junctions) */}
           <g className="diy-components-layer">
             {diyState.components.map((comp) => {
               const isSelected = activeSelectedCompId === comp.id;
@@ -1503,7 +1780,9 @@ export function DiyEditorStage({
                   key={comp.id}
                   transform={`translate(${comp.x}, ${comp.y})`}
                   onPointerDown={(e) => handleComponentPointerDown(e, comp)}
-                  onClick={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    if (!wireStart) e.stopPropagation();
+                  }}
                   className={wireStart || wireToolActive ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}
                 >
                   <DiyComponentGlyph
@@ -1516,7 +1795,115 @@ export function DiyEditorStage({
             })}
           </g>
 
-          {/* Interactive Component Terminal Pins with Magnetic Hover Snap Ring */}
+          {/* High-Contrast Dashed Orthogonal Rubber-Band Wire Preview + Magnetic Snap Ring */}
+          {wirePreviewPath && (
+            <g className="diy-wire-preview-layer" pointerEvents="none">
+              <path
+                d={wirePreviewPath}
+                fill="none"
+                stroke={activeSnapTarget ? 'rgba(57, 255, 156, 0.28)' : 'rgba(34, 211, 238, 0.24)'}
+                strokeWidth="7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d={wirePreviewPath}
+                fill="none"
+                stroke={activeSnapTarget ? '#39ff9c' : '#22d3ee'}
+                strokeWidth="2.6"
+                strokeDasharray="7 5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              {activeSnapTarget && (
+                <g transform={`translate(${activeSnapTarget.pos.x}, ${activeSnapTarget.pos.y})`}>
+                  <circle
+                    cx="0"
+                    cy="0"
+                    r="13"
+                    fill="rgba(57, 255, 156, 0.16)"
+                    stroke="#39ff9c"
+                    strokeWidth="2"
+                  >
+                    <animate attributeName="r" values="10;16;10" dur="0.9s" repeatCount="indefinite" />
+                    <animate attributeName="opacity" values="0.95;0.45;0.95" dur="0.9s" repeatCount="indefinite" />
+                  </circle>
+                  <circle cx="0" cy="0" r="4.8" fill="#39ff9c" stroke="#0f172a" strokeWidth="1.4" />
+                  {activeSnapTarget.kind === 'wire' && (
+                    <g transform="translate(0, -18)">
+                      <rect
+                        x="-32"
+                        y="-9"
+                        width="64"
+                        height="15"
+                        rx="3.5"
+                        fill="rgba(6, 28, 22, 0.94)"
+                        stroke="#39ff9c"
+                        strokeWidth="0.9"
+                      />
+                      <text
+                        x="0"
+                        y="1.5"
+                        textAnchor="middle"
+                        fontFamily={SVG_MONO_FONT}
+                        fontSize="8.2"
+                        fontWeight="700"
+                        fill="#86efac"
+                      >
+                        T-JUNCTION
+                      </text>
+                    </g>
+                  )}
+                </g>
+              )}
+            </g>
+          )}
+
+          {/* Solder Junction Dots (layered ABOVE component bodies) */}
+          <g className="diy-junctions-layer">
+            {diyState.junctions.map((j) => {
+              const ep: DiyWireEndpoint = { kind: 'junction', junctionId: j.id };
+              const pinKey = `J:${j.id}`;
+              const isHover = hoveredPinKey === pinKey;
+              const isStart = wireStart !== null && areDiyEndpointsEqual(wireStart, ep);
+              const isSnapped =
+                activeSnapTarget?.kind === 'endpoint' &&
+                areDiyEndpointsEqual(activeSnapTarget.endpoint, ep);
+              const nodeId = getDiyEndpointNodeId(ep);
+              const v = result.nodeVoltages[nodeId] ?? 0;
+              const isGnd = result.nodes[nodeId]?.isGround === true;
+              const color = voltageToColor(v, isGnd);
+
+              return (
+                <g
+                  key={j.id}
+                  transform={`translate(${j.x}, ${j.y})`}
+                  onPointerEnter={() => setHoveredPinKey(pinKey)}
+                  onPointerLeave={() => setHoveredPinKey((prev) => (prev === pinKey ? null : prev))}
+                  onPointerDown={(e) => handleEndpointPointerDown(e, ep)}
+                  onPointerUp={(e) => handleEndpointPointerUp(e, ep)}
+                  onClick={handleEndpointClick}
+                  className="cursor-crosshair"
+                >
+                  {/* Enlarged invisible hit target above component bodies */}
+                  <circle cx="0" cy="0" r={JUNCTION_HIT_RADIUS} fill="transparent" />
+                  {(isHover || isStart || isSnapped) && (
+                    <circle
+                      cx="0"
+                      cy="0"
+                      r="10.5"
+                      fill={isStart || isSnapped ? 'rgba(57, 255, 156, 0.22)' : 'rgba(34, 211, 238, 0.2)'}
+                      stroke={isStart || isSnapped ? '#39ff9c' : '#22d3ee'}
+                      strokeWidth="1.6"
+                    />
+                  )}
+                  <circle cx="0" cy="0" r="4.6" fill={color} stroke="#0f172a" strokeWidth="1.3" />
+                </g>
+              );
+            })}
+          </g>
+
+          {/* Interactive Component Terminal Pins (LAST interactive layer — highest SVG z-order) */}
           <g className="diy-pins-layer">
             {allPins.map((pin) => {
               const ep: DiyWireEndpoint = {
@@ -1526,48 +1913,54 @@ export function DiyEditorStage({
               };
               const pinKey = `${pin.componentId}.${pin.pinId}`;
               const isHover = hoveredPinKey === pinKey;
-              const isStart = wireStart !== null && endpointsEqual(wireStart, ep);
-              const showHint = isHover || isStart || wireToolActive || Boolean(wireStart);
+              const isStart = wireStart !== null && areDiyEndpointsEqual(wireStart, ep);
+              const isSnapped =
+                activeSnapTarget?.kind === 'endpoint' &&
+                areDiyEndpointsEqual(activeSnapTarget.endpoint, ep);
+              const showHint = isHover || isStart || isSnapped || wireToolActive || Boolean(wireStart);
 
               return (
                 <g
                   key={pinKey}
                   transform={`translate(${pin.x}, ${pin.y})`}
-                  onMouseEnter={() => setHoveredPinKey(pinKey)}
-                  onMouseLeave={() => setHoveredPinKey((prev) => (prev === pinKey ? null : prev))}
-                  onClick={(e) => handlePinClick(e, ep)}
+                  data-diy-pin={pinKey}
+                  onPointerEnter={() => setHoveredPinKey(pinKey)}
+                  onPointerLeave={() => setHoveredPinKey((prev) => (prev === pinKey ? null : prev))}
+                  onPointerDown={(e) => handleEndpointPointerDown(e, ep)}
+                  onPointerUp={(e) => handleEndpointPointerUp(e, ep)}
+                  onClick={handleEndpointClick}
                   className="cursor-crosshair"
                 >
-                  {/* Generous magnetic hit radius */}
-                  <circle cx="0" cy="0" r="12" fill="transparent" />
-                  {(isHover || isStart) && (
+                  {/* Invisible enlarged hit target (r >= 14) isolated from component body */}
+                  <circle cx="0" cy="0" r={PIN_HIT_RADIUS} fill="transparent" />
+                  {(isHover || isStart || isSnapped) && (
                     <circle
                       cx="0"
                       cy="0"
-                      r="10"
-                      fill="rgba(34, 211, 238, 0.22)"
-                      stroke="#22d3ee"
-                      strokeWidth="1.6"
+                      r="11"
+                      fill={isStart || isSnapped ? 'rgba(57, 255, 156, 0.22)' : 'rgba(34, 211, 238, 0.22)'}
+                      stroke={isStart || isSnapped ? '#39ff9c' : '#22d3ee'}
+                      strokeWidth="1.7"
                     />
                   )}
                   <circle
                     cx="0"
                     cy="0"
-                    r={isHover || isStart ? 4.5 : showHint ? 3.8 : 3.0}
-                    fill={isStart ? '#39ff9c' : isHover ? '#22d3ee' : '#0f172a'}
-                    stroke={isStart ? '#39ff9c' : isHover ? '#67e8f9' : '#64748b'}
+                    r={isHover || isStart || isSnapped ? 4.8 : showHint ? 4.0 : 3.2}
+                    fill={isStart || isSnapped ? '#39ff9c' : isHover ? '#22d3ee' : '#0f172a'}
+                    stroke={isStart || isSnapped ? '#39ff9c' : isHover ? '#67e8f9' : '#64748b'}
                     strokeWidth="1.6"
                   />
-                  {isHover && (
-                    <g transform="translate(0, -16)" pointerEvents="none">
+                  {(isHover || isSnapped) && (
+                    <g transform="translate(0, -18)" pointerEvents="none">
                       <rect
-                        x="-26"
+                        x="-28"
                         y="-9"
-                        width="52"
+                        width="56"
                         height="15"
                         rx="3.5"
                         fill="rgba(12, 17, 23, 0.94)"
-                        stroke="#22d3ee"
+                        stroke={isSnapped ? '#39ff9c' : '#22d3ee'}
                         strokeWidth="0.9"
                       />
                       <text
@@ -1577,7 +1970,7 @@ export function DiyEditorStage({
                         fontFamily={SVG_MONO_FONT}
                         fontSize="8.5"
                         fontWeight="700"
-                        fill="#e2e8f0"
+                        fill={isSnapped ? '#86efac' : '#e2e8f0'}
                       >
                         {pin.componentId}.{pin.label}
                       </text>
@@ -1598,11 +1991,16 @@ export function DiyEditorStage({
           )}
         </svg>
 
-        {/* Floating Component Quick-Edit Pill */}
-        {selectedPlacedComp && selectedEngineComp && (
+        {/* Floating Component Quick-Edit Pill (hidden temporarily while actively routing a wire) */}
+        {!wireStart && selectedPlacedComp && selectedEngineComp && (
           <ComponentQuickEdit
             component={selectedEngineComp}
             readout={result.components[selectedEngineComp.id]}
+            override={
+              selectedPlacedComp.type === 'capacitor'
+                ? { enabled: selectedPlacedComp.params.enabled }
+                : undefined
+            }
             anchorNorm={{
               x: selectedPlacedComp.x / DIY_VIEWBOX.width,
               y: selectedPlacedComp.y / DIY_VIEWBOX.height,
@@ -1620,7 +2018,7 @@ export function DiyEditorStage({
         )}
 
         {/* Floating Probe Node Overlay + Delete Wire action */}
-        {selectedWireEntry && probedTelemetry && (
+        {!wireStart && selectedWireEntry && probedTelemetry && (
           <ProbeOverlay
             telemetry={probedTelemetry}
             anchorNorm={{

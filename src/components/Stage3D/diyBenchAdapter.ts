@@ -1,8 +1,9 @@
 import {
+  DIY_LOCAL_PINS,
   DIY_PRESET_ID,
   DIY_VIEWBOX,
-  getDiyComponentPins,
   getDiyEndpointNodeId,
+  getPinWorldPosition,
   resolveDiyEndpointPoint,
 } from '../../data/diyCircuits';
 import type { DiyCircuitState, DiyPlacedComponent, DiyWire } from '../../data/diyCircuits';
@@ -73,12 +74,14 @@ function pickDiyWireColor(
 export function buildDiyBreadboardLayout(diy: DiyCircuitState): BreadboardLayout {
   const components: BreadboardComponentPlacement[] = diy.components.map((comp) => {
     const center = mapDiyPointToBreadboard({ x: comp.x, y: comp.y });
-    const pins = getDiyComponentPins(comp);
-    const p1 = pins[0]
-      ? mapDiyPointToBreadboard({ x: pins[0].x, y: pins[0].y })
+    const pinDefs = DIY_LOCAL_PINS[comp.type];
+    const pin0 = pinDefs[0] ? getPinWorldPosition(comp, pinDefs[0].pinId) : null;
+    const pin1 = pinDefs[1] ? getPinWorldPosition(comp, pinDefs[1].pinId) : null;
+    const p1 = pin0
+      ? mapDiyPointToBreadboard({ x: pin0.x, y: pin0.y })
       : { x: center.x - 24, y: center.y };
-    const p2 = pins[1]
-      ? mapDiyPointToBreadboard({ x: pins[1].x, y: pins[1].y })
+    const p2 = pin1
+      ? mapDiyPointToBreadboard({ x: pin1.x, y: pin1.y })
       : { x: center.x + 24, y: center.y };
 
     return {

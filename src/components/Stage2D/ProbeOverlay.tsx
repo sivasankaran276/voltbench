@@ -63,6 +63,8 @@ export function ProbeOverlay({
 
   return (
     <aside
+      onPointerDown={(e) => e.stopPropagation()}
+      onPointerUp={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       style={positionStyle}
       aria-label={`Probe readout for ${telemetry.label}`}

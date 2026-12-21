@@ -13,14 +13,17 @@ import type {
 import {
   DIY_PRESET_ID,
   DIY_SANDBOX_PRESET,
+  addDiyWireToState,
   clampDiyCoords,
   compileDiyCircuit,
   compileDiyDisplayCircuit,
   createDiyComponent,
+  deleteDiyComponentFromState,
+  deleteDiyWireFromState,
   getDiyStarterState,
+  inferDiyAutoProbes,
   nextDiyComponentId,
-  nextDiyJunctionId,
-  nextDiyWireId,
+  splitDiyWireAndConnectInState,
 } from '../data/diyCircuits';
 import type {
   DiyCircuitState,
@@ -1154,12 +1157,12 @@ export function useSimulation() {
   }, []);
 
   const syncDiyCircuitImmediate = useCallback(
-    (nextDiy: DiyCircuitState, rewarm = false) => {
-      diyStateRef.current = nextDiy;
-      setDiyState(nextDiy);
-      const nextCircuit = compileDiyCircuit(nextDiy);
-      circuitRef.current = nextCircuit;
-      if (rewarm) {
+    (nextDiy: DiyCircuitState, mode: 'step' | 'topology' | 'rewarm' = 'step') => {
+      if (mode === 'rewarm') {
+        diyStateRef.current = nextDiy;
+        setDiyState(nextDiy);
+        const nextCircuit = compileDiyCircuit(nextDiy);
+        circuitRef.current = nextCircuit;
         const p1 = nextDiy.ch1Probe ?? DIY_SANDBOX_PRESET.ch1Probe;
         const p2 = nextDiy.ch2Probe ?? DIY_SANDBOX_PRESET.ch2Probe;
         setCh1Probe(p1);
@@ -1174,11 +1177,57 @@ export function useSimulation() {
           p2,
         );
         setSnapshot(snap);
-      } else {
-        const dt = computeAdaptiveDt(DIY_SANDBOX_PRESET, funcGenRef.current, nextCircuit);
-        const res = executeSingleStep(dt);
-        setSnapshot(buildSnapshotFromResult(res));
+        return;
       }
+
+      if (mode === 'topology') {
+        const autoProbes = inferDiyAutoProbes(
+          nextDiy,
+          ch1ProbeRef.current,
+          ch2ProbeRef.current,
+        );
+        const effectiveDiy: DiyCircuitState = autoProbes.changed
+          ? {
+              ...nextDiy,
+              ch1Probe: autoProbes.ch1Probe,
+              ch2Probe: autoProbes.ch2Probe,
+            }
+          : nextDiy;
+
+        if (autoProbes.changed) {
+          ch1ProbeRef.current = autoProbes.ch1Probe;
+          ch2ProbeRef.current = autoProbes.ch2Probe;
+          setCh1Probe(autoProbes.ch1Probe);
+          setCh2Probe(autoProbes.ch2Probe);
+        }
+
+        diyStateRef.current = effectiveDiy;
+        setDiyState(effectiveDiy);
+        const nextCircuit = compileDiyCircuit(effectiveDiy);
+        circuitRef.current = nextCircuit;
+
+        // Refresh DSO ring buffer and run a short transient settle pass so newly
+        // wired circuits (e.g., Blank Canvas DC -> R -> LED -> GND) light up and
+        // update DSO traces + Lab Assistant immediately without reloading.
+        clearRingBuffer(dsoBufferRef.current);
+        const dt = computeAdaptiveDt(DIY_SANDBOX_PRESET, funcGenRef.current, nextCircuit);
+        let lastRes: SimulationResult | null = null;
+        for (let i = 0; i < 120; i++) {
+          lastRes = executeSingleStep(dt);
+        }
+        if (lastRes) {
+          setSnapshot(buildSnapshotFromResult(lastRes));
+        }
+        return;
+      }
+
+      diyStateRef.current = nextDiy;
+      setDiyState(nextDiy);
+      const nextCircuit = compileDiyCircuit(nextDiy);
+      circuitRef.current = nextCircuit;
+      const dt = computeAdaptiveDt(DIY_SANDBOX_PRESET, funcGenRef.current, nextCircuit);
+      const res = executeSingleStep(dt);
+      setSnapshot(buildSnapshotFromResult(res));
     },
     [buildSnapshotFromResult, executeSingleStep, prewarmSimulation],
   );
@@ -1187,7 +1236,7 @@ export function useSimulation() {
     (starterId: DiyStarterId) => {
       pushDiyUndoSnapshot(diyStateRef.current);
       const next = getDiyStarterState(starterId);
-      syncDiyCircuitImmediate(next, true);
+      syncDiyCircuitImmediate(next, 'rewarm');
     },
     [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
   );
@@ -1202,7 +1251,7 @@ export function useSimulation() {
         starterId: 'custom',
         components: [...cur.components, created],
       };
-      syncDiyCircuitImmediate(next, false);
+      syncDiyCircuitImmediate(next, 'topology');
       return created.id;
     },
     [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
@@ -1239,7 +1288,7 @@ export function useSimulation() {
           c.id === id ? { ...c, rotation: (((c.rotation + 90) % 360) as DiyRotation) } : c,
         ),
       };
-      syncDiyCircuitImmediate(next, false);
+      syncDiyCircuitImmediate(next, 'step');
     },
     [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
   );
@@ -1267,7 +1316,7 @@ export function useSimulation() {
           },
         ],
       };
-      syncDiyCircuitImmediate(next, false);
+      syncDiyCircuitImmediate(next, 'topology');
       return dupId;
     },
     [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
@@ -1277,25 +1326,8 @@ export function useSimulation() {
     (id: string) => {
       const cur = diyStateRef.current;
       pushDiyUndoSnapshot(cur);
-      const nextWires = cur.wires.filter(
-        (w) =>
-          !(w.from.kind === 'pin' && w.from.componentId === id) &&
-          !(w.to.kind === 'pin' && w.to.componentId === id),
-      );
-      // Clean up orphaned junctions with zero attached wires
-      const usedJunctions = new Set<string>();
-      for (const w of nextWires) {
-        if (w.from.kind === 'junction') usedJunctions.add(w.from.junctionId);
-        if (w.to.kind === 'junction') usedJunctions.add(w.to.junctionId);
-      }
-      const next: DiyCircuitState = {
-        ...cur,
-        starterId: 'custom',
-        components: cur.components.filter((c) => c.id !== id),
-        wires: nextWires,
-        junctions: cur.junctions.filter((j) => usedJunctions.has(j.id)),
-      };
-      syncDiyCircuitImmediate(next, false);
+      const next = deleteDiyComponentFromState(cur, id);
+      syncDiyCircuitImmediate(next, 'topology');
     },
     [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
   );
@@ -1310,7 +1342,7 @@ export function useSimulation() {
           c.id === id ? { ...c, params: { ...c.params, ...patch } } : c,
         ),
       };
-      syncDiyCircuitImmediate(next, false);
+      syncDiyCircuitImmediate(next, 'step');
     },
     [syncDiyCircuitImmediate],
   );
@@ -1318,25 +1350,10 @@ export function useSimulation() {
   const addDiyWire = useCallback(
     (from: DiyWireEndpoint, to: DiyWireEndpoint) => {
       const cur = diyStateRef.current;
-      const same = (a: DiyWireEndpoint, b: DiyWireEndpoint) =>
-        a.kind === b.kind &&
-        (a.kind === 'pin' && b.kind === 'pin'
-          ? a.componentId === b.componentId && a.pinId === b.pinId
-          : a.kind === 'junction' && b.kind === 'junction' && a.junctionId === b.junctionId);
-      if (same(from, to)) return;
-      const duplicate = cur.wires.some(
-        (w) => (same(w.from, from) && same(w.to, to)) || (same(w.from, to) && same(w.to, from)),
-      );
-      if (duplicate) return;
-
+      const outcome = addDiyWireToState(cur, from, to);
+      if (!outcome.added) return;
       pushDiyUndoSnapshot(cur);
-      const wireId = nextDiyWireId(cur.wires);
-      const next: DiyCircuitState = {
-        ...cur,
-        starterId: 'custom',
-        wires: [...cur.wires, { id: wireId, from, to }],
-      };
-      syncDiyCircuitImmediate(next, false);
+      syncDiyCircuitImmediate(outcome.state, 'topology');
     },
     [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
   );
@@ -1344,27 +1361,10 @@ export function useSimulation() {
   const splitDiyWireAndConnect = useCallback(
     (wireId: string, x: number, y: number, from: DiyWireEndpoint) => {
       const cur = diyStateRef.current;
-      const targetWire = cur.wires.find((w) => w.id === wireId);
-      if (!targetWire) return;
-
+      const outcome = splitDiyWireAndConnectInState(cur, wireId, x, y, from);
+      if (!outcome.added) return;
       pushDiyUndoSnapshot(cur);
-      const junctionId = nextDiyJunctionId(cur.junctions);
-      const junctionEp: DiyWireEndpoint = { kind: 'junction', junctionId };
-      const remaining = cur.wires.filter((w) => w.id !== wireId);
-      const wAId = nextDiyWireId(remaining);
-      const wA = { id: wAId, from: targetWire.from, to: junctionEp };
-      const wBId = nextDiyWireId([...remaining, wA]);
-      const wB = { id: wBId, from: junctionEp, to: targetWire.to };
-      const wCId = nextDiyWireId([...remaining, wA, wB]);
-      const wC = { id: wCId, from, to: junctionEp };
-
-      const next: DiyCircuitState = {
-        ...cur,
-        starterId: 'custom',
-        junctions: [...cur.junctions, { id: junctionId, x, y }],
-        wires: [...remaining, wA, wB, wC],
-      };
-      syncDiyCircuitImmediate(next, false);
+      syncDiyCircuitImmediate(outcome.state, 'topology');
     },
     [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
   );
@@ -1373,19 +1373,8 @@ export function useSimulation() {
     (wireId: string) => {
       const cur = diyStateRef.current;
       pushDiyUndoSnapshot(cur);
-      const nextWires = cur.wires.filter((w) => w.id !== wireId);
-      const usedJunctions = new Set<string>();
-      for (const w of nextWires) {
-        if (w.from.kind === 'junction') usedJunctions.add(w.from.junctionId);
-        if (w.to.kind === 'junction') usedJunctions.add(w.to.junctionId);
-      }
-      const next: DiyCircuitState = {
-        ...cur,
-        starterId: 'custom',
-        wires: nextWires,
-        junctions: cur.junctions.filter((j) => usedJunctions.has(j.id)),
-      };
-      syncDiyCircuitImmediate(next, false);
+      const next = deleteDiyWireFromState(cur, wireId);
+      syncDiyCircuitImmediate(next, 'topology');
     },
     [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
   );
@@ -1394,12 +1383,12 @@ export function useSimulation() {
     const prev = diyHistoryRef.current.pop();
     setCanUndoDiy(diyHistoryRef.current.length > 0);
     if (!prev) return;
-    syncDiyCircuitImmediate(prev, false);
+    syncDiyCircuitImmediate(prev, 'topology');
   }, [syncDiyCircuitImmediate]);
 
   const clearDiy = useCallback(() => {
     pushDiyUndoSnapshot(diyStateRef.current);
-    syncDiyCircuitImmediate(getDiyStarterState('blank'), true);
+    syncDiyCircuitImmediate(getDiyStarterState('blank'), 'rewarm');
   }, [pushDiyUndoSnapshot, syncDiyCircuitImmediate]);
 
   const assignProbe = useCallback(

@@ -1,6 +1,40 @@
 import type { ScopeProbeDef } from '../../data/starterCircuits';
 import type { Circuit, ComponentReadout, SimulationResult } from '../../engine';
 import type { ScopeMetrics } from '../../hooks/useSimulation';
+import type { Point2D } from './breadboardGeometry';
+
+/**
+ * Exact screen-to-SVG coordinate conversion using DOMPoint + inverse Screen CTM.
+ * Maps pointer client coordinates 1:1 to SVG viewBox units regardless of viewport
+ * letterboxing, browser zoom, or collapsed side panels.
+ */
+export function screenToSvg(
+  svg: SVGSVGElement | null,
+  clientX: number,
+  clientY: number,
+): Point2D | null {
+  if (!svg) return null;
+  const ctm = svg.getScreenCTM();
+  if (!ctm) return null;
+  try {
+    const inv = ctm.inverse();
+    const transformed =
+      typeof DOMPoint !== 'undefined'
+        ? new DOMPoint(clientX, clientY).matrixTransform(inv)
+        : (() => {
+            const pt = svg.createSVGPoint();
+            pt.x = clientX;
+            pt.y = clientY;
+            return pt.matrixTransform(inv);
+          })();
+    if (!Number.isFinite(transformed.x) || !Number.isFinite(transformed.y)) {
+      return null;
+    }
+    return { x: transformed.x, y: transformed.y };
+  } catch {
+    return null;
+  }
+}
 
 export interface ResistorBandColor {
   name: string;
