@@ -845,14 +845,26 @@ function Dip8Ic3D({
   const clipBeaconRef = useRef<THREE.Group>(null);
   const clipRingMatRef = useRef<THREE.MeshBasicMaterial>(null);
 
-  const startCol = placement.dipStartCol ?? 25;
+  const startCol = placement.dipStartCol;
 
   const icGeom = useMemo(() => {
     const topPins: THREE.Vector3[] = [];
     const botPins: THREE.Vector3[] = [];
-    for (let i = 0; i < 4; i++) {
-      topPins.push(point2DToVec3(holePos('F', startCol + i), BB_TOP_Y));
-      botPins.push(point2DToVec3(holePos('E', startCol + i), BB_TOP_Y));
+    if (startCol !== undefined) {
+      for (let i = 0; i < 4; i++) {
+        topPins.push(point2DToVec3(holePos('F', startCol + i), BB_TOP_Y));
+        botPins.push(point2DToVec3(holePos('E', startCol + i), BB_TOP_Y));
+      }
+    } else {
+      // DIY placement centered directly at normalized 3D coordinates
+      const c = point2DToVec3(placement.center, BB_TOP_Y);
+      const pinSpacingX = 0.24;
+      const halfDepthZ = 0.26;
+      for (let i = 0; i < 4; i++) {
+        const px = c.x + (i - 1.5) * pinSpacingX;
+        topPins.push(new THREE.Vector3(px, BB_TOP_Y, c.z - halfDepthZ));
+        botPins.push(new THREE.Vector3(px, BB_TOP_Y, c.z + halfDepthZ));
+      }
     }
     const centerX = (topPins[0].x + topPins[3].x) / 2;
     const centerZ = (topPins[0].z + botPins[0].z) / 2;
@@ -884,7 +896,7 @@ function Dip8Ic3D({
     }
 
     return { topPins, botPins, centerX, centerZ, width, depth, bondWireGeoms };
-  }, [startCol]);
+  }, [placement.center, startCol]);
 
   useEffect(() => {
     return () => {
@@ -1418,6 +1430,369 @@ function DcMotor3D({
 }
 
 // ============================================================================
+// 10. ROTARY POTENTIOMETER (Blue Trimpot Housing + Live Rotating Wiper Dial)
+// ============================================================================
+
+function Potentiometer3D({
+  component,
+  placement,
+  isSelected,
+  onSelect,
+}: SharedPartProps) {
+  const [hovered, setHovered] = useState(false);
+  usePointerCursor(hovered);
+
+  const center = useMemo(() => point2DToVec3(placement.center, BB_TOP_Y), [placement.center]);
+  const pos = component.type === 'potentiometer' ? component.position : 0.5;
+  const knobAngle = (0.5 - pos) * Math.PI * 1.5;
+
+  return (
+    <group name={`potentiometer-${component.id}`}>
+      <SelectionHalo
+        position={[center.x, BB_TOP_Y, center.z]}
+        radiusX={0.44}
+        radiusZ={0.44}
+        visible={hovered || isSelected}
+        isSelected={isSelected}
+      />
+      <group
+        position={[center.x, BB_TOP_Y + 0.22, center.z]}
+        onClick={onSelect}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setHovered(true);
+        }}
+        onPointerOut={() => setHovered(false)}
+      >
+        {/* 3 metallic PCB leads */}
+        {[-0.18, 0, 0.18].map((lx, idx) => (
+          <mesh key={idx} position={[lx, -0.14, 0]} castShadow>
+            <cylinderGeometry args={[0.02, 0.02, 0.24, 8]} />
+            <meshStandardMaterial color="#cbd5e1" metalness={0.92} roughness={0.2} />
+          </mesh>
+        ))}
+        {/* Blue trimpot body */}
+        <mesh castShadow receiveShadow>
+          <boxGeometry args={[0.56, 0.34, 0.56]} />
+          <meshStandardMaterial color="#1d4ed8" roughness={0.42} metalness={0.14} />
+        </mesh>
+        {/* Rotating brass & cyan wiper dial */}
+        <group position={[0, 0.22, 0]} rotation={[0, knobAngle, 0]}>
+          <mesh castShadow>
+            <cylinderGeometry args={[0.17, 0.19, 0.14, 24]} />
+            <meshStandardMaterial color="#e2e8f0" metalness={0.85} roughness={0.24} />
+          </mesh>
+          <mesh position={[0, 0.08, -0.07]}>
+            <boxGeometry args={[0.04, 0.025, 0.14]} />
+            <meshStandardMaterial color="#22d3ee" emissive="#22d3ee" emissiveIntensity={0.65} />
+          </mesh>
+        </group>
+      </group>
+    </group>
+  );
+}
+
+// ============================================================================
+// 11. GLASS DO-35 ZENER DIODE (Amber Glass + Black Cathode Band + Reg Halo)
+// ============================================================================
+
+function Zener3D({
+  component,
+  placement,
+  latestResultRef,
+  isSelected,
+  onSelect,
+}: SharedPartProps) {
+  const [hovered, setHovered] = useState(false);
+  usePointerCursor(hovered);
+
+  const bodyMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const haloMatRef = useRef<THREE.MeshBasicMaterial>(null);
+
+  const geom = useMemo(() => {
+    const start = point2DToVec3(placement.p1, BB_TOP_Y);
+    const end = point2DToVec3(placement.p2, BB_TOP_Y);
+    const mid = start.clone().add(end).multiplyScalar(0.5);
+    const delta = end.clone().sub(start);
+    const span = Math.max(delta.length(), 0.5);
+    const angleY = Math.atan2(-delta.z, delta.x);
+    const bodyLen = Math.min(Math.max(span * 0.48, 0.4), 0.66);
+    return { mid, span, angleY, bodyLen };
+  }, [placement.p1, placement.p2]);
+
+  useFrame(() => {
+    const readout = latestResultRef.current?.components[component.id];
+    const zState = readout?.zenerState ?? 'blocking';
+    if (bodyMatRef.current) {
+      if (zState === 'breakdown') {
+        bodyMatRef.current.emissive.set('#22d3ee');
+        bodyMatRef.current.emissiveIntensity = 1.05;
+      } else if (zState === 'forward') {
+        bodyMatRef.current.emissive.set('#22c55e');
+        bodyMatRef.current.emissiveIntensity = 0.7;
+      } else {
+        bodyMatRef.current.emissiveIntensity = 0.05;
+      }
+    }
+    if (haloMatRef.current) {
+      haloMatRef.current.opacity = zState === 'breakdown' ? 0.42 : 0;
+    }
+  });
+
+  const leadHalf = geom.span / 2;
+
+  return (
+    <group name={`zener-${component.id}`}>
+      <SelectionHalo
+        position={[geom.mid.x, BB_TOP_Y, geom.mid.z]}
+        radiusX={geom.span * 0.5}
+        radiusZ={0.28}
+        visible={hovered || isSelected}
+        isSelected={isSelected}
+      />
+      <group
+        position={[geom.mid.x, BB_TOP_Y + 0.21, geom.mid.z]}
+        rotation={[0, geom.angleY, 0]}
+        onClick={onSelect}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setHovered(true);
+        }}
+        onPointerOut={() => setHovered(false)}
+      >
+        <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
+          <cylinderGeometry args={[0.019, 0.019, geom.span, 10]} />
+          <meshStandardMaterial color="#cbd5e1" metalness={0.92} roughness={0.2} />
+        </mesh>
+        <mesh position={[-leadHalf, -0.135, 0]} castShadow>
+          <cylinderGeometry args={[0.019, 0.019, 0.27, 10]} />
+          <meshStandardMaterial color="#cbd5e1" metalness={0.92} roughness={0.2} />
+        </mesh>
+        <mesh position={[leadHalf, -0.135, 0]} castShadow>
+          <cylinderGeometry args={[0.019, 0.019, 0.27, 10]} />
+          <meshStandardMaterial color="#cbd5e1" metalness={0.92} roughness={0.2} />
+        </mesh>
+        {/* Amber DO-35 glass body */}
+        <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
+          <cylinderGeometry args={[0.095, 0.095, geom.bodyLen, 20]} />
+          <meshStandardMaterial
+            ref={bodyMatRef}
+            color="#ea580c"
+            roughness={0.25}
+            metalness={0.18}
+          />
+        </mesh>
+        {/* Dark cathode band */}
+        <mesh position={[geom.bodyLen * 0.3, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
+          <cylinderGeometry args={[0.099, 0.099, geom.bodyLen * 0.16, 20]} />
+          <meshStandardMaterial color="#0f172a" roughness={0.4} metalness={0.2} />
+        </mesh>
+        {/* Breakdown cyan regulation halo */}
+        <mesh rotation={[0, 0, Math.PI / 2]}>
+          <cylinderGeometry args={[0.14, 0.14, geom.bodyLen * 0.94, 18, 1, true]} />
+          <meshBasicMaterial
+            ref={haloMatRef}
+            color="#22d3ee"
+            transparent
+            opacity={0}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+          />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+// ============================================================================
+// 12. COPPER-WOUND AXIAL INDUCTOR
+// ============================================================================
+
+function Inductor3D({
+  component,
+  placement,
+  isSelected,
+  onSelect,
+}: SharedPartProps) {
+  const [hovered, setHovered] = useState(false);
+  usePointerCursor(hovered);
+
+  const geom = useMemo(() => {
+    const start = point2DToVec3(placement.p1, BB_TOP_Y);
+    const end = point2DToVec3(placement.p2, BB_TOP_Y);
+    const mid = start.clone().add(end).multiplyScalar(0.5);
+    const delta = end.clone().sub(start);
+    const span = Math.max(delta.length(), 0.5);
+    const angleY = Math.atan2(-delta.z, delta.x);
+    return { mid, span, angleY };
+  }, [placement.p1, placement.p2]);
+
+  const leadHalf = geom.span / 2;
+  const turns = [-0.22, -0.13, -0.04, 0.05, 0.14, 0.23];
+
+  return (
+    <group name={`inductor-${component.id}`}>
+      <SelectionHalo
+        position={[geom.mid.x, BB_TOP_Y, geom.mid.z]}
+        radiusX={geom.span * 0.52}
+        radiusZ={0.3}
+        visible={hovered || isSelected}
+        isSelected={isSelected}
+      />
+      <group
+        position={[geom.mid.x, BB_TOP_Y + 0.22, geom.mid.z]}
+        rotation={[0, geom.angleY, 0]}
+        onClick={onSelect}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setHovered(true);
+        }}
+        onPointerOut={() => setHovered(false)}
+      >
+        <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
+          <cylinderGeometry args={[0.02, 0.02, geom.span, 10]} />
+          <meshStandardMaterial color="#cbd5e1" metalness={0.92} roughness={0.2} />
+        </mesh>
+        <mesh position={[-leadHalf, -0.14, 0]} castShadow>
+          <cylinderGeometry args={[0.02, 0.02, 0.28, 10]} />
+          <meshStandardMaterial color="#cbd5e1" metalness={0.92} roughness={0.2} />
+        </mesh>
+        <mesh position={[leadHalf, -0.14, 0]} castShadow>
+          <cylinderGeometry args={[0.02, 0.02, 0.28, 10]} />
+          <meshStandardMaterial color="#cbd5e1" metalness={0.92} roughness={0.2} />
+        </mesh>
+        {/* Ferrite core */}
+        <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
+          <cylinderGeometry args={[0.095, 0.095, 0.58, 18]} />
+          <meshStandardMaterial color="#334155" roughness={0.55} metalness={0.35} />
+        </mesh>
+        {/* Enameled copper windings */}
+        {turns.map((tx, idx) => (
+          <mesh key={idx} position={[tx, 0, 0]} rotation={[0, Math.PI / 2, 0]} castShadow>
+            <torusGeometry args={[0.115, 0.036, 12, 22]} />
+            <meshStandardMaterial color="#d97736" metalness={0.86} roughness={0.25} />
+          </mesh>
+        ))}
+      </group>
+    </group>
+  );
+}
+
+// ============================================================================
+// 13. DIY SOURCE & GROUND TERMINAL MODULES (DC Source, AC Function Gen, Ground)
+// ============================================================================
+
+function BenchSource3D({
+  component,
+  placement,
+  isSelected,
+  onSelect,
+}: SharedPartProps) {
+  const [hovered, setHovered] = useState(false);
+  usePointerCursor(hovered);
+
+  const center = useMemo(() => point2DToVec3(placement.center, BB_TOP_Y), [placement.center]);
+  const isAc = component.type === 'ac_source';
+  const accent = isAc ? '#facc15' : '#39ff9c';
+  const badgeText =
+    component.type === 'dc_source'
+      ? `${component.voltage.toFixed(1)}V DC`
+      : component.type === 'ac_source'
+        ? `${(component.amplitude * 2).toFixed(0)}Vpp ${Math.round(component.frequency)}Hz`
+        : component.id;
+
+  return (
+    <group name={`source-${component.id}`}>
+      <SelectionHalo
+        position={[center.x, BB_TOP_Y, center.z]}
+        radiusX={0.52}
+        radiusZ={0.44}
+        visible={hovered || isSelected}
+        isSelected={isSelected}
+      />
+      <group
+        position={[center.x, BB_TOP_Y + 0.24, center.z]}
+        onClick={onSelect}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setHovered(true);
+        }}
+        onPointerOut={() => setHovered(false)}
+      >
+        <mesh castShadow receiveShadow>
+          <boxGeometry args={[0.72, 0.44, 0.56]} />
+          <meshStandardMaterial color="#1f2731" metalness={0.55} roughness={0.38} />
+        </mesh>
+        <mesh position={[0, 0.225, 0]}>
+          <boxGeometry args={[0.64, 0.02, 0.48]} />
+          <meshStandardMaterial color={accent} emissive={accent} emissiveIntensity={0.35} roughness={0.35} />
+        </mesh>
+        {/* Red (+) and Black (-) binding posts */}
+        <mesh position={[-0.18, 0.3, 0]} castShadow>
+          <cylinderGeometry args={[0.075, 0.075, 0.14, 16]} />
+          <meshStandardMaterial color={isAc ? '#eab308' : '#dc2626'} roughness={0.38} />
+        </mesh>
+        <mesh position={[0.18, 0.3, 0]} castShadow>
+          <cylinderGeometry args={[0.075, 0.075, 0.14, 16]} />
+          <meshStandardMaterial color="#0f172a" roughness={0.45} />
+        </mesh>
+        <Html position={[0, 0.62, 0]} center distanceFactor={8.5} style={{ pointerEvents: 'none' }}>
+          <div className="px-1.5 py-0.5 rounded bg-[#0b1416]/90 border border-slate-600/70 text-[8.5px] font-bold vb-mono text-slate-100 whitespace-nowrap shadow">
+            {component.id} · {badgeText}
+          </div>
+        </Html>
+      </group>
+    </group>
+  );
+}
+
+function GroundLug3D({
+  component,
+  placement,
+  isSelected,
+  onSelect,
+}: SharedPartProps) {
+  const [hovered, setHovered] = useState(false);
+  usePointerCursor(hovered);
+  const center = useMemo(() => point2DToVec3(placement.center, BB_TOP_Y), [placement.center]);
+
+  return (
+    <group name={`ground-${component.id}`}>
+      <SelectionHalo
+        position={[center.x, BB_TOP_Y, center.z]}
+        radiusX={0.34}
+        radiusZ={0.34}
+        visible={hovered || isSelected}
+        isSelected={isSelected}
+      />
+      <group
+        position={[center.x, BB_TOP_Y + 0.12, center.z]}
+        onClick={onSelect}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setHovered(true);
+        }}
+        onPointerOut={() => setHovered(false)}
+      >
+        <mesh castShadow>
+          <cylinderGeometry args={[0.16, 0.2, 0.1, 18]} />
+          <meshStandardMaterial color="#16a34a" emissive="#15803d" emissiveIntensity={0.3} roughness={0.35} />
+        </mesh>
+        <mesh position={[0, 0.14, 0]} castShadow>
+          <cylinderGeometry args={[0.055, 0.055, 0.22, 14]} />
+          <meshStandardMaterial color="#d4a74a" metalness={0.9} roughness={0.22} />
+        </mesh>
+        <Html position={[0, 0.42, 0]} center distanceFactor={9} style={{ pointerEvents: 'none' }}>
+          <span className="px-1 py-0.5 rounded bg-[#0b1416]/90 border border-emerald-500/50 text-[8px] font-bold vb-mono text-emerald-300">
+            GND
+          </span>
+        </Html>
+      </group>
+    </group>
+  );
+}
+
+// ============================================================================
 // ORCHESTRATOR FOR ALL ACTIVE BREADBOARD COMPONENTS
 // ============================================================================
 
@@ -1462,10 +1837,16 @@ export function ElectronicParts3D({
         switch (placement.kind) {
           case 'resistor':
             return <Resistor3D key={comp.id} {...shared} />;
+          case 'potentiometer':
+            return <Potentiometer3D key={comp.id} {...shared} />;
           case 'capacitor':
             return <Capacitor3D key={comp.id} {...shared} />;
+          case 'inductor':
+            return <Inductor3D key={comp.id} {...shared} />;
           case 'diode':
             return <Diode3D key={comp.id} {...shared} />;
+          case 'zener':
+            return <Zener3D key={comp.id} {...shared} />;
           case 'led':
             return <Led3D key={comp.id} {...shared} />;
           case 'dip8':
@@ -1478,6 +1859,11 @@ export function ElectronicParts3D({
             return <Relay3D key={comp.id} {...shared} />;
           case 'dc_motor':
             return <DcMotor3D key={comp.id} {...shared} />;
+          case 'dc_source':
+          case 'ac_source':
+            return <BenchSource3D key={comp.id} {...shared} />;
+          case 'ground':
+            return <GroundLug3D key={comp.id} {...shared} />;
           default:
             return null;
         }

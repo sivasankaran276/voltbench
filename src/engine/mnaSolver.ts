@@ -20,6 +20,7 @@ import type {
   SimulationResult,
   SimulationState,
   SolverOptions,
+  ZenerState,
 } from './types';
 
 export const DEFAULT_GMIN = 1e-9;
@@ -157,6 +158,7 @@ export function createInitialState(circuit: Circuit): SimulationState {
   const capacitorVoltages: Record<string, number> = {};
   const inductorCurrents: Record<string, number> = {};
   const diodeStates: Record<string, boolean> = {};
+  const zenerStates: Record<string, ZenerState> = {};
   const opAmpRegions: Record<string, 'linear' | 'sat_pos' | 'sat_neg'> = {};
   const relayStates: Record<string, boolean> = {};
   const motorStates: Record<string, ReturnType<typeof createInitialMotorState>> = {};
@@ -172,6 +174,9 @@ export function createInitialState(circuit: Circuit): SimulationState {
       case 'diode':
       case 'led':
         diodeStates[comp.id] = false;
+        break;
+      case 'zener':
+        zenerStates[comp.id] = 'blocking';
         break;
       case 'opamp':
         opAmpRegions[comp.id] = 'linear';
@@ -191,6 +196,7 @@ export function createInitialState(circuit: Circuit): SimulationState {
     capacitorVoltages,
     inductorCurrents,
     diodeStates,
+    zenerStates,
     opAmpRegions,
     relayStates,
     motorStates,
@@ -208,6 +214,7 @@ function cloneState(state: SimulationState): SimulationState {
     capacitorVoltages: { ...state.capacitorVoltages },
     inductorCurrents: { ...state.inductorCurrents },
     diodeStates: { ...state.diodeStates },
+    zenerStates: { ...(state.zenerStates ?? {}) },
     opAmpRegions: { ...state.opAmpRegions },
     relayStates: { ...state.relayStates },
     motorStates,
@@ -304,6 +311,8 @@ function solveCore(
       workingState.inductorCurrents[comp.id] = comp.initialCurrent ?? 0;
     } else if ((comp.type === 'diode' || comp.type === 'led') && workingState.diodeStates[comp.id] === undefined) {
       workingState.diodeStates[comp.id] = false;
+    } else if (comp.type === 'zener' && workingState.zenerStates[comp.id] === undefined) {
+      workingState.zenerStates[comp.id] = 'blocking';
     } else if (comp.type === 'opamp' && workingState.opAmpRegions[comp.id] === undefined) {
       workingState.opAmpRegions[comp.id] = 'linear';
     } else if (comp.type === 'relay' && workingState.relayStates[comp.id] === undefined) {
@@ -500,6 +509,9 @@ function solveCore(
     }
     if (readout.angle !== undefined) {
       readout.angle = sanitizeFinite(readout.angle);
+    }
+    if (readout.wiperVoltage !== undefined) {
+      readout.wiperVoltage = sanitizeFinite(readout.wiperVoltage);
     }
   }
 

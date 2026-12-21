@@ -30,6 +30,12 @@ function formatPower(watts: number): string {
   return `${(watts * 1e6).toFixed(1)} uW`;
 }
 
+function formatOhms(ohms: number): string {
+  if (ohms >= 1e6) return `${(ohms / 1e6).toFixed(2)} MΩ`;
+  if (ohms >= 1e3) return `${(ohms / 1e3).toFixed(2)} kΩ`;
+  return `${ohms.toFixed(ohms < 10 ? 1 : 0)} Ω`;
+}
+
 export interface ExplanationInput {
   mode: SimulationMode;
   time: number;
@@ -139,6 +145,30 @@ export function generateExplanation(
           `LED ${label} is off (below forward threshold with ${formatVoltage(r.voltageDrop)} across terminals).`,
         );
       }
+    } else if (comp.type === 'zener') {
+      const zState = r.zenerState ?? 'blocking';
+      const vz = r.breakdownVoltage ?? comp.vz ?? 5.1;
+      if (zState === 'breakdown') {
+        deviceBullets.push(
+          `Zener diode ${label} is in reverse breakdown regulation at ${formatVoltage(-r.voltageDrop)} (Vz = ${vz.toFixed(1)} V), shunting ${formatCurrent(Math.abs(r.current))}.`,
+        );
+      } else if (zState === 'forward') {
+        deviceBullets.push(
+          `Zener diode ${label} is forward-biased and conducting ${formatCurrent(r.current)} with a ${formatVoltage(r.voltageDrop)} drop.`,
+        );
+      } else {
+        deviceBullets.push(
+          `Zener diode ${label} is blocking below its ${vz.toFixed(1)} V breakdown threshold (${formatVoltage(-r.voltageDrop)} reverse bias).`,
+        );
+      }
+    } else if (comp.type === 'potentiometer') {
+      const posPct = Math.round((r.wiperPosition ?? comp.position) * 100);
+      const r1 = r.r1 ?? Math.max(1e-3, comp.resistance * comp.position);
+      const r2 = r.r2 ?? Math.max(1e-3, comp.resistance * (1 - comp.position));
+      const vWiper = r.wiperVoltage ?? result.nodeVoltages[comp.terminals.wiper] ?? 0;
+      deviceBullets.push(
+        `Potentiometer ${label} wiper is at ${posPct}% (${formatOhms(r1)} / ${formatOhms(r2)}), setting wiper node to ${formatVoltage(vWiper)}.`,
+      );
     } else if (comp.type === 'diode') {
       if (r.conducting) {
         deviceBullets.push(

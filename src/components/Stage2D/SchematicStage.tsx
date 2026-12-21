@@ -880,6 +880,7 @@ export function SchematicStage({
 
   return (
     <svg
+      data-voltbench-stage-svg="true"
       viewBox={`0 0 ${layout.viewBox.width} ${layout.viewBox.height}`}
       className="w-full h-full select-none"
       preserveAspectRatio="xMidYMid meet"

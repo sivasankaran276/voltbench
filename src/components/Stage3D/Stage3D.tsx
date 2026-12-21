@@ -20,6 +20,7 @@ import type {
   FunctionGenSettings,
   LabPreset,
 } from '../../data/starterCircuits';
+import type { DiyCircuitState, DiyComponentParams } from '../../data/diyCircuits';
 import type { Circuit, SimulationResult } from '../../engine';
 import type { ComponentOverride, FaultQuizState } from '../../hooks/useSimulation';
 import type { DrawerComponentItem } from '../ComponentDrawer';
@@ -27,6 +28,7 @@ import { getBreadboardLayout } from '../Stage2D/circuitLayouts';
 import { ComponentQuickEdit } from '../Stage2D/ComponentQuickEdit';
 import { DEFAULT_CUTAWAY_PARAMS } from './cutawayPhysics';
 import type { CutawayDeviceParams, CutawayDeviceType } from './cutawayPhysics';
+import { buildDiyBreadboardLayout } from './diyBenchAdapter';
 import type { UpdateCutawayHudFn } from './ElectricalCutaways3D';
 import { StudioScene } from './StudioScene';
 import type { CameraPresetId, CameraPresetRequest, Stage3DMode } from './StudioScene';
@@ -47,6 +49,9 @@ export interface Stage3DProps {
   faultQuiz?: FaultQuizState;
   onDiagnoseComponent?: (componentId: string) => void;
   selectedDrawerItem: DrawerComponentItem | null;
+  isDiyMode?: boolean;
+  diyState?: DiyCircuitState;
+  onUpdateDiyComponentParams?: (componentId: string, patch: Partial<DiyComponentParams>) => void;
 }
 
 const CUTAWAY_TABS: ReadonlyArray<{
@@ -69,6 +74,7 @@ const DRAWER_TO_CUTAWAY: Partial<Record<string, CutawayDeviceType>> = {
   transformer: 'transformer',
   relay: 'relay',
   'dc-motor': 'dc_motor',
+  dc_motor: 'dc_motor',
 };
 
 export function Stage3D({
@@ -87,6 +93,9 @@ export function Stage3D({
   faultQuiz,
   onDiagnoseComponent,
   selectedDrawerItem,
+  isDiyMode = false,
+  diyState,
+  onUpdateDiyComponentParams,
 }: Stage3DProps) {
   const containerRef = useRef<HTMLElement>(null);
 
@@ -180,7 +189,10 @@ export function Stage3D({
     [],
   );
 
-  const bbLayout = useMemo(() => getBreadboardLayout(preset.id), [preset.id]);
+  const bbLayout = useMemo(
+    () => (isDiyMode && diyState ? buildDiyBreadboardLayout(diyState) : getBreadboardLayout(preset.id)),
+    [diyState, isDiyMode, preset.id],
+  );
 
   const selectedComponentId =
     stageMode === 'bench' && selectionState.presetId === preset.id
@@ -634,7 +646,14 @@ export function Stage3D({
           readout={result.components[selectedComponent.id]}
           override={componentOverrides[selectedComponent.id]}
           anchorNorm={selectionState.anchorNorm}
-          onUpdate={(patch) => onUpdateComponentOverride(selectedComponent.id, patch)}
+          isDiyMode={isDiyMode}
+          onUpdate={(patch) => {
+            if (isDiyMode && onUpdateDiyComponentParams) {
+              onUpdateDiyComponentParams(selectedComponent.id, patch);
+            } else {
+              onUpdateComponentOverride(selectedComponent.id, patch);
+            }
+          }}
           onReset={() => onResetComponentOverride(selectedComponent.id)}
           onClose={handleClearSelection}
         />

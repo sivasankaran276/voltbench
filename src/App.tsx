@@ -8,17 +8,21 @@ import {
   Columns2,
   Sparkles,
 } from 'lucide-react';
-import { Suspense, lazy, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { EquipmentRack } from './components/EquipmentRack';
+import type { RackTab } from './components/EquipmentRack';
 import type { DrawerComponentItem } from './components/ComponentDrawer';
 import { ExplainerPanel } from './components/ExplainerPanel';
 import { FaultQuizBanner } from './components/FaultQuizBanner';
 import { LabManualDrawer } from './components/LabManualDrawer';
+import { LabReportModal } from './components/LabReportModal';
 import { LabStageOverlayControls } from './components/LabStageOverlayControls';
+import { MobileCompanionView } from './components/MobileCompanionView';
 import { Oscilloscope } from './components/Oscilloscope';
-import { Stage2D } from './components/Stage2D';
+import { DiyEditorStage, Stage2D } from './components/Stage2D';
 import { Stage3DErrorBoundary, Stage3DLoadingSkeleton } from './components/Stage3DBoundary';
 import { TopCommandBar } from './components/TopCommandBar';
+import { DIY_PRESET_ID } from './data/diyCircuits';
 import { useSimulation } from './hooks/useSimulation';
 
 const LazyStage3D = lazy(() =>
@@ -47,9 +51,35 @@ function formatSignedVolts(v: number): string {
 export function App() {
   const sim = useSimulation();
   const [labManualOpen, setLabManualOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [forceDesktopMode, setForceDesktopMode] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false,
+  );
   const [selectedDrawerItem, setSelectedDrawerItem] = useState<DrawerComponentItem | null>(null);
+  const [rackTab, setRackTab] = useState<RackTab>(() => (sim.isDiyMode ? 'parts' : 'instruments'));
+  const [rackCollapsed, setRackCollapsed] = useState(false);
   const [dockMode, setDockMode] = useState<BottomDockMode>('split');
   const [dockMinimized, setDockMinimized] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  const handleSelectPreset = (nextId: string) => {
+    sim.selectPreset(nextId);
+    if (nextId === DIY_PRESET_ID) {
+      setRackTab('parts');
+      setRackCollapsed(false);
+    } else {
+      setSelectedDrawerItem(null);
+    }
+  };
 
   const faults = sim.snapshot.result.faults;
   const faultCount = faults.length;
@@ -63,13 +93,66 @@ export function App() {
     }
   };
 
+  if (isMobileViewport && !forceDesktopMode) {
+    return (
+      <>
+        <MobileCompanionView
+          presets={sim.presets}
+          activePreset={sim.activePreset}
+          isDiyMode={sim.isDiyMode}
+          diyState={sim.diyState}
+          displayCircuit={sim.displayCircuit}
+          onSelectPreset={handleSelectPreset}
+          isRunning={sim.isRunning}
+          onToggleRun={sim.toggleRun}
+          psu={sim.psu}
+          psuMeasuredVoltage={sim.snapshot.psuMeasuredVoltage}
+          psuMeasuredCurrent={sim.snapshot.psuMeasuredCurrent}
+          onChangePsu={sim.updatePsu}
+          funcGen={sim.funcGen}
+          onChangeFuncGen={sim.updateFuncGen}
+          lab08TempC={sim.lab08TempC}
+          onChangeLab08TempC={sim.setLab08TempC}
+          onUpdateComponentOverride={sim.updateComponentOverride}
+          dsoBufferRef={sim.dsoBufferRef}
+          voltsPerDiv={sim.voltsPerDiv}
+          timePerDiv={sim.timePerDiv}
+          verticalPosition={sim.verticalPosition}
+          ch1Label={sim.ch1Probe.label}
+          ch2Label={sim.ch2Probe.label}
+          metrics={sim.snapshot.metrics}
+          result={sim.snapshot.result}
+          onShareLabLink={sim.shareLabLink}
+          onOpenExportModal={() => setExportModalOpen(true)}
+          onSwitchToDesktopWorkbench={() => setForceDesktopMode(true)}
+        />
+        <LabReportModal
+          open={exportModalOpen}
+          onClose={() => setExportModalOpen(false)}
+          preset={sim.activePreset}
+          psu={sim.psu}
+          funcGen={sim.funcGen}
+          componentOverrides={sim.componentOverrides}
+          activeCircuit={sim.activeCircuit}
+          dsoBufferRef={sim.dsoBufferRef}
+          voltsPerDiv={sim.voltsPerDiv}
+          timePerDiv={sim.timePerDiv}
+          verticalPosition={sim.verticalPosition}
+          ch1Label={sim.ch1Probe.label}
+          ch2Label={sim.ch2Probe.label}
+          metrics={sim.snapshot.metrics}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="w-screen h-screen overflow-hidden flex flex-col vb-studio-bg text-[#CBD5E1]">
       {/* Zone 1: Top Command Bar (48px) */}
       <TopCommandBar
         presets={sim.presets}
         activePresetId={sim.activePreset.id}
-        onSelectPreset={sim.selectPreset}
+        onSelectPreset={handleSelectPreset}
         isRunning={sim.isRunning}
         onToggleRun={sim.toggleRun}
         onSingleStep={sim.singleStep}
@@ -81,6 +164,7 @@ export function App() {
         viewMode={sim.viewMode}
         onChangeViewMode={sim.setViewMode}
         onShareLabLink={sim.shareLabLink}
+        onOpenExportModal={() => setExportModalOpen(true)}
         onOpenLabManual={() => setLabManualOpen(true)}
       />
 
@@ -89,6 +173,11 @@ export function App() {
         {/* Zone 2: Left Equipment Rack (256px expanded / 44px collapsed) */}
         <EquipmentRack
           presetId={sim.activePreset.id}
+          isDiyMode={sim.isDiyMode}
+          activeTab={rackTab}
+          onChangeActiveTab={setRackTab}
+          collapsed={rackCollapsed}
+          onChangeCollapsed={setRackCollapsed}
           psu={sim.psu}
           psuMeasuredVoltage={sim.snapshot.psuMeasuredVoltage}
           psuMeasuredCurrent={sim.snapshot.psuMeasuredCurrent}
@@ -124,9 +213,9 @@ export function App() {
             onUpdateComponentOverride={sim.updateComponentOverride}
           />
 
-          {/* Zone 3: Center Interactive Stage (2D Breadboard / Hybrid / Schematic or Lazy 3D Bench) */}
+          {/* Zone 3: Center Interactive Stage (DIY Editor, 2D Breadboard / Hybrid / Schematic, or Lazy 3D Bench) */}
           {sim.viewMode === '3d' ? (
-            <Stage3DErrorBoundary onSwitchTo2D={() => sim.setViewMode('breadboard')}>
+            <Stage3DErrorBoundary onSwitchTo2D={() => sim.setViewMode(sim.isDiyMode ? 'schematic' : 'breadboard')}>
               <Suspense fallback={<Stage3DLoadingSkeleton />}>
                 <LazyStage3D
                   preset={sim.activePreset}
@@ -144,9 +233,41 @@ export function App() {
                   faultQuiz={sim.faultQuiz}
                   onDiagnoseComponent={sim.submitDiagnosis}
                   selectedDrawerItem={selectedDrawerItem}
+                  isDiyMode={sim.isDiyMode}
+                  diyState={sim.diyState}
+                  onUpdateDiyComponentParams={sim.updateDiyComponentParams}
                 />
               </Suspense>
             </Stage3DErrorBoundary>
+          ) : sim.isDiyMode ? (
+            <DiyEditorStage
+              diyState={sim.diyState}
+              displayCircuit={sim.displayCircuit}
+              result={sim.snapshot.result}
+              latestResultRef={sim.latestResultRef}
+              metrics={sim.snapshot.metrics}
+              isRunning={sim.isRunning}
+              ch1Probe={sim.ch1Probe}
+              ch2Probe={sim.ch2Probe}
+              onAssignProbe={sim.assignProbe}
+              onResetProbes={sim.resetProbes}
+              selectedDrawerItem={selectedDrawerItem}
+              onClearDrawerItem={() => setSelectedDrawerItem(null)}
+              canUndo={sim.canUndoDiy}
+              onLoadStarter={sim.loadDiyStarter}
+              onPlaceComponent={sim.placeDiyComponent}
+              onStartMoveComponent={sim.startMoveDiyComponent}
+              onMoveComponent={sim.moveDiyComponent}
+              onRotateComponent={sim.rotateDiyComponent}
+              onDuplicateComponent={sim.duplicateDiyComponent}
+              onDeleteComponent={sim.deleteDiyComponent}
+              onUpdateComponentParams={sim.updateDiyComponentParams}
+              onAddWire={sim.addDiyWire}
+              onSplitWireAndConnect={sim.splitDiyWireAndConnect}
+              onDeleteWire={sim.deleteDiyWire}
+              onUndo={sim.undoDiy}
+              onClear={sim.clearDiy}
+            />
           ) : (
             <Stage2D
               mode={sim.viewMode}
@@ -337,6 +458,23 @@ export function App() {
         onClose={() => setLabManualOpen(false)}
         preset={sim.activePreset}
         faultInjection={sim.faultInjection}
+      />
+
+      <LabReportModal
+        open={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+        preset={sim.activePreset}
+        psu={sim.psu}
+        funcGen={sim.funcGen}
+        componentOverrides={sim.componentOverrides}
+        activeCircuit={sim.activeCircuit}
+        dsoBufferRef={sim.dsoBufferRef}
+        voltsPerDiv={sim.voltsPerDiv}
+        timePerDiv={sim.timePerDiv}
+        verticalPosition={sim.verticalPosition}
+        ch1Label={sim.ch1Probe.label}
+        ch2Label={sim.ch2Probe.label}
+        metrics={sim.snapshot.metrics}
       />
     </div>
   );

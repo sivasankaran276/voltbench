@@ -9,15 +9,22 @@ import type {
   LedComponent,
   OpAmpComponent,
   OpAmpRegion,
+  PotentiometerComponent,
   RelayComponent,
   ResistorComponent,
   SimulationMode,
   SimulationState,
   SwitchComponent,
+  ZenerComponent,
+  ZenerState,
 } from './types';
 
 export const DEFAULT_RESISTOR_RATED_POWER = 0.25; // Watts (1/4 W)
+export const DEFAULT_POTENTIOMETER_RATED_POWER = 0.5; // Watts (1/2 W)
 export const DEFAULT_DIODE_VF = 0.7; // Volts
+export const DEFAULT_ZENER_VF = 0.7; // Volts
+export const DEFAULT_ZENER_VZ = 5.1; // Volts
+export const DEFAULT_ZENER_RZ = 0.1; // Ohms
 export const DEFAULT_LED_VF = 2.0; // Volts
 export const DEFAULT_LED_MAX_CURRENT = 0.02; // Amps (20 mA)
 export const DEFAULT_DIODE_RON = 0.1; // Ohms
@@ -85,7 +92,10 @@ export function getComponentTerminalNodes(comp: CircuitComponent): string[] {
     case 'inductor':
     case 'switch':
       return [comp.terminals.a, comp.terminals.b];
+    case 'potentiometer':
+      return [comp.terminals.a, comp.terminals.wiper, comp.terminals.b];
     case 'diode':
+    case 'zener':
     case 'led':
       return [comp.terminals.anode, comp.terminals.cathode];
     case 'opamp':
@@ -182,6 +192,43 @@ export function getResistorParams(comp: ResistorComponent): {
   return {
     resistance: Math.max(comp.resistance, 1e-9),
     ratedPower: comp.ratedPower ?? DEFAULT_RESISTOR_RATED_POWER,
+  };
+}
+
+export function getPotentiometerParams(comp: PotentiometerComponent): {
+  totalResistance: number;
+  position: number;
+  r1: number;
+  r2: number;
+  ratedPower: number;
+} {
+  const totalResistance = Math.max(Number.isFinite(comp.resistance) ? comp.resistance : 10000, 1e-3);
+  const rawPos = Number.isFinite(comp.position) ? comp.position : 0.5;
+  const position = Math.min(Math.max(rawPos, 0), 1);
+  const r1 = Math.max(1e-3, totalResistance * position);
+  const r2 = Math.max(1e-3, totalResistance * (1 - position));
+  return {
+    totalResistance,
+    position,
+    r1,
+    r2,
+    ratedPower: comp.ratedPower ?? DEFAULT_POTENTIOMETER_RATED_POWER,
+  };
+}
+
+export function getZenerParams(comp: ZenerComponent): {
+  vf: number;
+  vz: number;
+  ron: number;
+  rz: number;
+  roff: number;
+} {
+  return {
+    vf: comp.vf ?? DEFAULT_ZENER_VF,
+    vz: Math.max(comp.vz ?? DEFAULT_ZENER_VZ, 0.1),
+    ron: Math.max(comp.ron ?? DEFAULT_DIODE_RON, 1e-6),
+    rz: Math.max(comp.rz ?? DEFAULT_ZENER_RZ, 1e-6),
+    roff: Math.max(comp.roff ?? DEFAULT_DIODE_ROFF, 1),
   };
 }
 
@@ -518,6 +565,16 @@ export function stampComponent(
       return;
     }
 
+    case 'potentiometer': {
+      const { r1, r2 } = getPotentiometerParams(comp);
+      const a = getNodeIndex(comp.terminals.a);
+      const wiper = getNodeIndex(comp.terminals.wiper);
+      const bNode = getNodeIndex(comp.terminals.b);
+      stampConductance(A, a, wiper, 1 / r1);
+      stampConductance(A, wiper, bNode, 1 / r2);
+      return;
+    }
+
     case 'capacitor': {
       if (mode === 'dc' || dt <= 0) {
         // Open circuit in DC operating point (Gmin provides stability).
@@ -567,6 +624,30 @@ export function stampComponent(
         const ieq = (gOn - gOff) * vf;
         stampConductance(A, anode, cathode, gOn);
         stampCurrentSource(b, cathode, anode, ieq);
+      } else {
+        stampConductance(A, anode, cathode, gOff);
+      }
+      return;
+    }
+
+    case 'zener': {
+      const { vf, vz, ron, rz, roff } = getZenerParams(comp);
+      const zState: ZenerState = state.zenerStates[comp.id] ?? 'blocking';
+      const anode = getNodeIndex(comp.terminals.anode);
+      const cathode = getNodeIndex(comp.terminals.cathode);
+      const gOff = 1 / roff;
+
+      if (zState === 'forward') {
+        const gOn = 1 / ron;
+        const ieq = (gOn - gOff) * vf;
+        stampConductance(A, anode, cathode, gOn);
+        stampCurrentSource(b, cathode, anode, ieq);
+      } else if (zState === 'breakdown') {
+        const gZ = 1 / rz;
+        // Continuous reverse breakdown I(vd) = -gOff*Vz + gZ*(vd + Vz)
+        const ieq = (gZ - gOff) * vz;
+        stampConductance(A, anode, cathode, gZ);
+        stampCurrentSource(b, anode, cathode, ieq);
       } else {
         stampConductance(A, anode, cathode, gOff);
       }
@@ -666,6 +747,41 @@ export function updateNonlinearStates(
           workingState.diodeStates[comp.id] = false;
           changed = true;
         }
+      }
+    } else if (comp.type === 'zener') {
+      const { vf, vz, ron, rz, roff } = getZenerParams(comp);
+      const vd = getVoltage(comp.terminals.anode) - getVoltage(comp.terminals.cathode);
+      const prevState: ZenerState = workingState.zenerStates[comp.id] ?? 'blocking';
+      const gOn = 1 / ron;
+      const gZ = 1 / rz;
+      const gOff = 1 / roff;
+
+      let nextState: ZenerState = prevState;
+      if (prevState === 'blocking') {
+        if (vd > vf + 1e-9) {
+          nextState = 'forward';
+        } else if (vd < -vz - 1e-9) {
+          nextState = 'breakdown';
+        }
+      } else if (prevState === 'forward') {
+        const current = gOn * (vd - vf) + gOff * vf;
+        if (vd < -vz - 1e-9) {
+          nextState = 'breakdown';
+        } else if (vd < vf - 1e-9 || current < 0) {
+          nextState = 'blocking';
+        }
+      } else if (prevState === 'breakdown') {
+        const current = gZ * (vd + vz) - gOff * vz;
+        if (vd > vf + 1e-9) {
+          nextState = 'forward';
+        } else if (vd > -vz + 1e-9 || current > 0) {
+          nextState = 'blocking';
+        }
+      }
+
+      if (nextState !== prevState) {
+        workingState.zenerStates[comp.id] = nextState;
+        changed = true;
       }
     } else if (comp.type === 'opamp') {
       const { openLoopGain, vSatPos, vSatNeg } = getOpAmpParams(comp);
@@ -787,6 +903,33 @@ export function extractComponentReadoutsAndAdvanceState(
         break;
       }
 
+      case 'potentiometer': {
+        const { position, r1, r2, ratedPower } = getPotentiometerParams(comp);
+        const vA = getVoltage(comp.terminals.a);
+        const vW = getVoltage(comp.terminals.wiper);
+        const vB = getVoltage(comp.terminals.b);
+        const v1 = vA - vW;
+        const v2 = vW - vB;
+        const i1 = v1 / r1;
+        const i2 = v2 / r2;
+        const power = Math.abs(v1 * i1) + Math.abs(v2 * i2);
+        readouts[comp.id] = {
+          componentId: comp.id,
+          type: comp.type,
+          label,
+          voltageDrop: vA - vB,
+          current: i1,
+          power,
+          ratedPower,
+          overheated: power > ratedPower,
+          wiperPosition: position,
+          wiperVoltage: vW,
+          r1,
+          r2,
+        };
+        break;
+      }
+
       case 'capacitor': {
         const vDrop = getVoltage(comp.terminals.a) - getVoltage(comp.terminals.b);
         const vPrev = prevState.capacitorVoltages[comp.id] ?? comp.initialVoltage ?? 0;
@@ -848,6 +991,31 @@ export function extractComponentReadoutsAndAdvanceState(
           power: Math.abs(vDrop * current),
           conducting,
           burnedOut: comp.type === 'led' ? burnedOut : undefined,
+        };
+        break;
+      }
+
+      case 'zener': {
+        const { vf, vz, ron, rz, roff } = getZenerParams(comp);
+        const zState: ZenerState = workingState.zenerStates[comp.id] ?? 'blocking';
+        const vDrop = getVoltage(comp.terminals.anode) - getVoltage(comp.terminals.cathode);
+        const gOff = 1 / roff;
+        let current = gOff * vDrop;
+        if (zState === 'forward') {
+          current = (1 / ron) * (vDrop - vf) + gOff * vf;
+        } else if (zState === 'breakdown') {
+          current = (1 / rz) * (vDrop + vz) - gOff * vz;
+        }
+        readouts[comp.id] = {
+          componentId: comp.id,
+          type: comp.type,
+          label,
+          voltageDrop: vDrop,
+          current,
+          power: Math.abs(vDrop * current),
+          conducting: zState !== 'blocking',
+          zenerState: zState,
+          breakdownVoltage: vz,
         };
         break;
       }

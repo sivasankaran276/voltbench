@@ -2134,6 +2134,7 @@ export function BreadboardStage({
 
   return (
     <svg
+      data-voltbench-stage-svg="true"
       viewBox={`0 0 ${BB_VIEWBOX.width} ${BB_VIEWBOX.height}`}
       className="w-full h-full select-none"
       preserveAspectRatio="xMidYMid meet"

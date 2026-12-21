@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { getDiyStarterState } from '../../../data/diyCircuits';
 import type { BenchPsuSettings, FunctionGenSettings } from '../../../data/starterCircuits';
+import { buildDiyBreadboardLayout } from '../diyBenchAdapter';
 import {
   BB_CENTER_2D_X,
   BB_CENTER_2D_Y,
@@ -104,5 +106,20 @@ describe('Stage3D coordinate utils & cutaway MNA physics', () => {
     }
     const revReadout = resolveCutawayReadout('dc_motor', null, solver.lastResult);
     expect(revReadout?.omega).toBeLessThan(-20);
+  });
+
+  it('maps DIY Sandbox circuits dynamically into 3D Bench placements and arched jumper wires', () => {
+    const zenerDiy = getDiyStarterState('zener-5v1');
+    const layout = buildDiyBreadboardLayout(zenerDiy);
+
+    expect(layout.components).toHaveLength(zenerDiy.components.length);
+    expect(layout.wires).toHaveLength(zenerDiy.wires.length);
+    for (const placement of layout.components) {
+      expect(Number.isFinite(placement.center.x)).toBe(true);
+      expect(Number.isFinite(placement.center.y)).toBe(true);
+    }
+    expect(layout.components.some((c) => c.kind === 'zener')).toBe(true);
+    expect(layout.components.some((c) => c.kind === 'dc_source')).toBe(true);
+    expect(layout.components.some((c) => c.kind === 'ground')).toBe(true);
   });
 });

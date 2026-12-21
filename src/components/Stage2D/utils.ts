@@ -122,6 +122,13 @@ export function formatCapacitance(farads: number): string {
   return `${Number((farads * 1e12).toFixed(0))} pF`;
 }
 
+export function formatInductance(henries: number): string {
+  if (!Number.isFinite(henries)) return '10 mH';
+  if (henries >= 1) return `${Number(henries.toFixed(2))} H`;
+  if (henries >= 1e-3) return `${Number((henries * 1e3).toFixed(1))} mH`;
+  return `${Number((henries * 1e6).toFixed(0))} µH`;
+}
+
 export interface NodeTelemetry {
   nodeId: string;
   label: string;
@@ -150,19 +157,32 @@ export function getNodeTelemetry(
   const label = nodeInfo?.label ?? nodeId.toUpperCase();
 
   // Find connected resistive/load or active branch component to report meaningful current & power
+  // Match either exact nodeId or any terminal sharing the same canonical netId (important for DIY wired nets)
+  const targetNetId = nodeInfo?.netId;
   let bestReadout: ComponentReadout | undefined;
   const connected = circuit.components.filter((comp) => {
     if (comp.type === 'ground') return false;
     const vals = Object.values(comp.terminals) as string[];
-    return vals.includes(nodeId);
+    return vals.some((t) => {
+      if (t === nodeId) return true;
+      if (targetNetId && result.nodes[t]?.netId === targetNetId) return true;
+      return false;
+    });
   });
 
   const preferredOrder: Array<string> = [
     'resistor',
+    'potentiometer',
     'led',
+    'zener',
     'diode',
     'opamp',
     'capacitor',
+    'inductor',
+    'dc_motor',
+    'relay',
+    'transformer',
+    'switch',
     'dc_source',
     'ac_source',
   ];

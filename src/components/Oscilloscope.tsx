@@ -367,7 +367,7 @@ export function Oscilloscope({
           ref={wrapperRef}
           className="vb-scope-cavity rounded-md overflow-hidden relative w-full h-full min-h-[84px]"
         >
-          <canvas ref={canvasRef} className="block w-full h-full" />
+          <canvas ref={canvasRef} data-voltbench-dso-canvas="true" className="block w-full h-full" />
         </div>
 
         {/* Right Side: Compact Rotary Controls + Bottom Auto-Calculated Metric Cards */}

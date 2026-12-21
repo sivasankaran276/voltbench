@@ -11,6 +11,11 @@ export type RackTab = 'instruments' | 'parts';
 
 export interface EquipmentRackProps {
   presetId: string;
+  isDiyMode?: boolean;
+  activeTab: RackTab;
+  onChangeActiveTab: (tab: RackTab) => void;
+  collapsed: boolean;
+  onChangeCollapsed: (collapsed: boolean) => void;
   psu: BenchPsuSettings;
   psuMeasuredVoltage: number;
   psuMeasuredCurrent: number;
@@ -27,6 +32,11 @@ export interface EquipmentRackProps {
 
 export function EquipmentRack({
   presetId,
+  isDiyMode = false,
+  activeTab,
+  onChangeActiveTab,
+  collapsed,
+  onChangeCollapsed,
   psu,
   psuMeasuredVoltage,
   psuMeasuredCurrent,
@@ -40,8 +50,6 @@ export function EquipmentRack({
   selectedDrawerItem,
   onSelectDrawerItem,
 }: EquipmentRackProps) {
-  const [activeTab, setActiveTab] = useState<RackTab>('instruments');
-  const [collapsed, setCollapsed] = useState(false);
 
   // Per-preset manual accordion overrides so switching labs auto-expands the active source
   const [accordionOverride, setAccordionOverride] = useState<{
@@ -87,7 +95,7 @@ export function EquipmentRack({
         {/* Expand button */}
         <button
           type="button"
-          onClick={() => setCollapsed(false)}
+          onClick={() => onChangeCollapsed(false)}
           title="Expand equipment panel"
           aria-label="Expand equipment panel"
           className="vb-btn w-7 h-7 rounded flex items-center justify-center text-[#CBD5E1] hover:text-[#F1F5F9] cursor-pointer"
@@ -101,8 +109,8 @@ export function EquipmentRack({
         <button
           type="button"
           onClick={() => {
-            setActiveTab('instruments');
-            setCollapsed(false);
+            onChangeActiveTab('instruments');
+            onChangeCollapsed(false);
           }}
           title="Open Instruments (PSU & Function Generator)"
           aria-label="Open Instruments"
@@ -122,8 +130,8 @@ export function EquipmentRack({
         <button
           type="button"
           onClick={() => {
-            setActiveTab('parts');
-            setCollapsed(false);
+            onChangeActiveTab('parts');
+            onChangeCollapsed(false);
           }}
           title="Open Parts Drawer"
           aria-label="Open Parts Drawer"
@@ -184,7 +192,7 @@ export function EquipmentRack({
             type="button"
             role="tab"
             aria-selected={activeTab === 'instruments'}
-            onClick={() => setActiveTab('instruments')}
+            onClick={() => onChangeActiveTab('instruments')}
             className={`py-1 px-2 rounded text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
               activeTab === 'instruments'
                 ? 'bg-gradient-to-b from-[#303b47] to-[#232b34] text-cyan-200 border border-cyan-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
@@ -199,7 +207,7 @@ export function EquipmentRack({
             type="button"
             role="tab"
             aria-selected={activeTab === 'parts'}
-            onClick={() => setActiveTab('parts')}
+            onClick={() => onChangeActiveTab('parts')}
             className={`py-1 px-2 rounded text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
               activeTab === 'parts'
                 ? 'bg-gradient-to-b from-[#303b47] to-[#232b34] text-cyan-200 border border-cyan-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
@@ -216,7 +224,7 @@ export function EquipmentRack({
 
         <button
           type="button"
-          onClick={() => setCollapsed(true)}
+          onClick={() => onChangeCollapsed(true)}
           title="Collapse left panel"
           aria-label="Collapse left panel"
           className="vb-btn h-7 w-7 rounded flex items-center justify-center text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer shrink-0"
@@ -253,6 +261,7 @@ export function EquipmentRack({
           <ComponentDrawer
             selectedComponentId={selectedDrawerItem?.id ?? null}
             onSelectComponent={onSelectDrawerItem}
+            isDiyMode={isDiyMode}
           />
         </div>
       )}

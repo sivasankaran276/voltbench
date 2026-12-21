@@ -2,6 +2,7 @@ import {
   getComponentLabel,
   getDiodeParams,
   getOpAmpParams,
+  getPotentiometerParams,
   getResistorParams,
 } from './models';
 import type {
@@ -162,6 +163,13 @@ export function detectPreSolveFaults(
         touchNet(comp.terminals.b);
         addEdge(comp.terminals.a, comp.terminals.b);
         break;
+      case 'potentiometer':
+        touchNet(comp.terminals.a);
+        touchNet(comp.terminals.wiper);
+        touchNet(comp.terminals.b);
+        addEdge(comp.terminals.a, comp.terminals.wiper);
+        addEdge(comp.terminals.wiper, comp.terminals.b);
+        break;
       case 'capacitor':
         touchNet(comp.terminals.a);
         touchNet(comp.terminals.b);
@@ -170,6 +178,7 @@ export function detectPreSolveFaults(
         }
         break;
       case 'diode':
+      case 'zener':
       case 'led':
         touchNet(comp.terminals.anode);
         touchNet(comp.terminals.cathode);
@@ -288,6 +297,18 @@ export function detectPostSolveFaults(
           measuredValue: readout.power,
           threshold: ratedPower,
           message: `Resistor ${label} is dissipating ${readout.power.toFixed(2)} W, exceeding its ${ratedPower.toFixed(2)} W rating (OVERHEAT).`,
+        });
+      }
+    } else if (comp.type === 'potentiometer') {
+      const { ratedPower } = getPotentiometerParams(comp);
+      if (readout.power > ratedPower + 1e-9) {
+        faults.push({
+          type: 'OVERHEAT',
+          severity: 'warning',
+          componentId: comp.id,
+          measuredValue: readout.power,
+          threshold: ratedPower,
+          message: `Potentiometer ${label} is dissipating ${readout.power.toFixed(2)} W, exceeding its ${ratedPower.toFixed(2)} W rating (OVERHEAT).`,
         });
       }
     } else if (comp.type === 'led') {

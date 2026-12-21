@@ -3,9 +3,11 @@ export type ComponentType =
   | 'dc_source'
   | 'ac_source'
   | 'resistor'
+  | 'potentiometer'
   | 'capacitor'
   | 'inductor'
   | 'diode'
+  | 'zener'
   | 'led'
   | 'switch'
   | 'opamp'
@@ -16,6 +18,8 @@ export type ComponentType =
 export type AcWaveform = 'sine' | 'square' | 'triangle';
 
 export type OpAmpRegion = 'linear' | 'sat_pos' | 'sat_neg';
+
+export type ZenerState = 'blocking' | 'forward' | 'breakdown';
 
 export type SimulationMode = 'dc' | 'transient';
 
@@ -77,6 +81,21 @@ export interface ResistorComponent extends BaseComponent {
   ratedPower?: number;
 }
 
+export interface PotentiometerComponent extends BaseComponent {
+  type: 'potentiometer';
+  terminals: {
+    a: string;
+    wiper: string;
+    b: string;
+  };
+  /** Total end-to-end resistance between a and b in Ohms. */
+  resistance: number;
+  /** Live wiper position from 0.0 (at terminal a) to 1.0 (at terminal b). */
+  position: number;
+  /** Rated maximum power dissipation in Watts (default: 0.5 W). */
+  ratedPower?: number;
+}
+
 export interface CapacitorComponent extends BaseComponent {
   type: 'capacitor';
   terminals: {
@@ -112,6 +131,24 @@ export interface DiodeComponent extends BaseComponent {
   /** Conducting on-resistance in Ohms (default: 0.1 Ohm). */
   ron?: number;
   /** Blocking off-resistance in Ohms (default: 1e8 Ohm). */
+  roff?: number;
+}
+
+export interface ZenerComponent extends BaseComponent {
+  type: 'zener';
+  terminals: {
+    anode: string;
+    cathode: string;
+  };
+  /** Forward voltage threshold in Volts (default: 0.7 V). */
+  vf?: number;
+  /** Reverse Zener breakdown voltage Vz in Volts (default: 5.1 V). */
+  vz?: number;
+  /** Forward conducting on-resistance in Ohms (default: 0.1 Ohm). */
+  ron?: number;
+  /** Reverse breakdown dynamic impedance Rz in Ohms (default: 0.1 Ohm). */
+  rz?: number;
+  /** Blocking off-resistance in Ohms (default: 1e12 Ohm). */
   roff?: number;
 }
 
@@ -227,9 +264,11 @@ export type CircuitComponent =
   | DcSourceComponent
   | AcSourceComponent
   | ResistorComponent
+  | PotentiometerComponent
   | CapacitorComponent
   | InductorComponent
   | DiodeComponent
+  | ZenerComponent
   | LedComponent
   | SwitchComponent
   | OpAmpComponent
@@ -282,6 +321,8 @@ export interface SimulationState {
   inductorCurrents: Record<string, number>;
   /** Piecewise-linear conduction states for diodes & LEDs keyed by component ID. */
   diodeStates: Record<string, boolean>;
+  /** Piecewise-linear states for Zener diodes keyed by component ID. */
+  zenerStates: Record<string, ZenerState>;
   /** Piecewise-linear operating regions for op-amps keyed by component ID. */
   opAmpRegions: Record<string, OpAmpRegion>;
   /** Energized states for SPDT relays keyed by component ID. */
@@ -353,6 +394,12 @@ export interface ComponentReadout {
   backEmf?: number;
   torque?: number;
   angle?: number;
+  wiperPosition?: number;
+  wiperVoltage?: number;
+  r1?: number;
+  r2?: number;
+  zenerState?: ZenerState;
+  breakdownVoltage?: number;
 }
 
 export interface SimulationResult {

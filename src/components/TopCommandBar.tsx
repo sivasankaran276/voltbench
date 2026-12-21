@@ -2,6 +2,7 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  FileDown,
   Gauge,
   Pause,
   Play,
@@ -11,6 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { DIY_PRESET_ID } from '../data/diyCircuits';
 import type { LabPreset } from '../data/starterCircuits';
 import type { ViewMode } from '../hooks/useSimulation';
 
@@ -29,6 +31,7 @@ export interface TopCommandBarProps {
   viewMode: ViewMode;
   onChangeViewMode: (mode: ViewMode) => void;
   onShareLabLink: () => Promise<string>;
+  onOpenExportModal: () => void;
   onOpenLabManual: () => void;
 }
 
@@ -68,6 +71,7 @@ export function TopCommandBar({
   viewMode,
   onChangeViewMode,
   onShareLabLink,
+  onOpenExportModal,
   onOpenLabManual,
 }: TopCommandBarProps) {
   const [copied, setCopied] = useState(false);
@@ -75,6 +79,7 @@ export function TopCommandBar({
   const speedPopoverRef = useRef<HTMLDivElement>(null);
 
   const simTimeParts = formatSimTimeParts(simTime);
+  const isDiyMode = activePresetId === DIY_PRESET_ID;
   const activePreset = presets.find((p) => p.id === activePresetId);
 
   useEffect(() => {
@@ -122,11 +127,14 @@ export function TopCommandBar({
         <div className="relative flex items-center min-w-0">
           <select
             aria-label="Lab Preset"
-            title={activePreset?.name ?? 'Select Lab Preset'}
+            title={isDiyMode ? 'DIY Sandbox (Build Your Own)' : (activePreset?.name ?? 'Select Lab Preset')}
             value={activePresetId}
             onChange={(e) => onSelectPreset(e.target.value)}
             className="appearance-none bg-[#161c23] hover:bg-[#1b232c] text-[#F1F5F9] text-[11.5px] font-medium pl-2.5 pr-6 py-1 rounded border border-slate-600/50 shadow-[inset_0_1px_2px_rgba(0,0,0,0.6)] focus:outline-none focus:border-cyan-400/70 cursor-pointer w-[175px] lg:w-[205px] xl:w-[245px] truncate"
           >
+            <option value={DIY_PRESET_ID} className="bg-[#161c23] text-cyan-300 font-semibold">
+              DIY Sandbox (Build Your Own)
+            </option>
             {presets.map((preset) => (
               <option key={preset.id} value={preset.id} className="bg-[#161c23] text-[#F1F5F9]">
                 {preset.shortName}
@@ -268,68 +276,103 @@ export function TopCommandBar({
         </div>
       </div>
 
-      {/* Group 3 (Center-Right): Clean 4-Way View Switcher */}
+      {/* Group 3 (Center-Right): Clean View Switcher */}
       <div
         role="tablist"
         aria-label="Workbench view mode"
         className="flex items-center bg-[#12171e] p-0.5 rounded-md border border-slate-700/70 shadow-[inset_0_1px_3px_rgba(0,0,0,0.8)] shrink-0"
       >
-        {VIEW_MODES.map((tab) => {
-          const active = viewMode === tab.id;
-          return (
+        {isDiyMode ? (
+          <>
             <button
-              key={tab.id}
               type="button"
               role="tab"
-              aria-selected={active}
-              title={tab.title}
-              onClick={() => onChangeViewMode(tab.id)}
-              className={`px-2 xl:px-2.5 py-1 rounded text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap ${
-                active
+              aria-selected={viewMode === '3d'}
+              title="3D Workbench View (Synced to DIY Circuit)"
+              onClick={() => onChangeViewMode('3d')}
+              className={`px-2.5 py-1 rounded text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap ${
+                viewMode === '3d'
                   ? 'bg-gradient-to-b from-[#34404d] to-[#252d36] text-cyan-200 border border-cyan-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_1px_4px_rgba(0,0,0,0.5)]'
                   : 'text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent'
               }`}
             >
-              {tab.label}
+              3D Bench
             </button>
-          );
-        })}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode !== '3d'}
+              title="2D Interactive DIY Circuit Editor"
+              onClick={() => onChangeViewMode('schematic')}
+              className={`px-2.5 py-1 rounded text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap ${
+                viewMode !== '3d'
+                  ? 'bg-gradient-to-b from-[#34404d] to-[#252d36] text-cyan-200 border border-cyan-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_1px_4px_rgba(0,0,0,0.5)]'
+                  : 'text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent'
+              }`}
+            >
+              DIY Editor
+            </button>
+          </>
+        ) : (
+          VIEW_MODES.map((tab) => {
+            const active = viewMode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                title={tab.title}
+                onClick={() => onChangeViewMode(tab.id)}
+                className={`px-2 xl:px-2.5 py-1 rounded text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-gradient-to-b from-[#34404d] to-[#252d36] text-cyan-200 border border-cyan-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_1px_4px_rgba(0,0,0,0.5)]'
+                    : 'text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })
+        )}
       </div>
 
       {/* Group 4 (Right): Compact Faults Toggle Pill + Share & Manual Icon Buttons */}
       <div className="flex items-center gap-1.5 shrink-0">
-        {/* Compact Faults Toggle Pill */}
-        <div className="relative group">
-          <button
-            type="button"
-            aria-pressed={faultInjection}
-            aria-label="Toggle Fault Injection"
-            title="Toggle Fault Injection Quiz"
-            onClick={() => onToggleFaultInjection(!faultInjection)}
-            className={`h-7 px-2.5 rounded-full border text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-              faultInjection
-                ? 'bg-red-950/85 border-red-400/70 text-red-200 shadow-[0_0_12px_rgba(239,68,68,0.32)]'
-                : 'bg-[#171d24] border-slate-600/60 text-[#CBD5E1] hover:text-[#F1F5F9] hover:border-slate-500'
-            }`}
-          >
-            <ShieldAlert
-              size={12}
-              className={faultInjection ? 'text-red-400 animate-pulse' : 'text-slate-400'}
-            />
-            <span>Faults</span>
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                faultInjection ? 'bg-red-400 shadow-[0_0_6px_#f87171]' : 'bg-slate-600'
+        {/* Compact Faults Toggle Pill (preset labs only) */}
+        {!isDiyMode && (
+          <div className="relative group">
+            <button
+              type="button"
+              aria-pressed={faultInjection}
+              aria-label="Toggle Fault Injection"
+              title="Toggle Fault Injection Quiz"
+              onClick={() => onToggleFaultInjection(!faultInjection)}
+              className={`h-7 px-2.5 rounded-full border text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                faultInjection
+                  ? 'bg-red-950/85 border-red-400/70 text-red-200 shadow-[0_0_12px_rgba(239,68,68,0.32)]'
+                  : 'bg-[#171d24] border-slate-600/60 text-[#CBD5E1] hover:text-[#F1F5F9] hover:border-slate-500'
               }`}
-            />
-          </button>
-          <span
-            role="tooltip"
-            className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute top-full right-0 mt-1.5 px-2 py-1 rounded bg-[#0c1117]/95 border border-slate-700/80 text-[10px] font-medium text-[#F1F5F9] whitespace-nowrap shadow-lg z-50"
-          >
-            {faultInjection ? 'Fault Injection: ON' : 'Inject Hidden Fault Quiz'}
-          </span>
-        </div>
+            >
+              <ShieldAlert
+                size={12}
+                className={faultInjection ? 'text-red-400 animate-pulse' : 'text-slate-400'}
+              />
+              <span>Faults</span>
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  faultInjection ? 'bg-red-400 shadow-[0_0_6px_#f87171]' : 'bg-slate-600'
+                }`}
+              />
+            </button>
+            <span
+              role="tooltip"
+              className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute top-full right-0 mt-1.5 px-2 py-1 rounded bg-[#0c1117]/95 border border-slate-700/80 text-[10px] font-medium text-[#F1F5F9] whitespace-nowrap shadow-lg z-50"
+            >
+              {faultInjection ? 'Fault Injection: ON' : 'Inject Hidden Fault Quiz'}
+            </span>
+          </div>
+        )}
 
         <div className="h-4 w-px bg-slate-700/70" />
 
@@ -353,6 +396,25 @@ export function TopCommandBar({
             className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute top-full right-0 mt-1.5 px-2 py-1 rounded bg-[#0c1117]/95 border border-slate-700/80 text-[10px] font-medium text-[#F1F5F9] whitespace-nowrap shadow-lg z-50"
           >
             {copied ? 'Link Copied!' : 'Share Lab Link'}
+          </span>
+        </div>
+
+        {/* Export Lab Sheet Icon Button */}
+        <div className="relative group">
+          <button
+            type="button"
+            onClick={onOpenExportModal}
+            aria-label="Export Lab Sheet"
+            title="Export Lab Sheet"
+            className="vb-btn h-7 w-7 rounded flex items-center justify-center text-cyan-300 hover:text-cyan-200 cursor-pointer"
+          >
+            <FileDown size={13} />
+          </button>
+          <span
+            role="tooltip"
+            className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute top-full right-0 mt-1.5 px-2 py-1 rounded bg-[#0c1117]/95 border border-slate-700/80 text-[10px] font-medium text-[#F1F5F9] whitespace-nowrap shadow-lg z-50"
+          >
+            Export Lab Sheet
           </span>
         </div>
 

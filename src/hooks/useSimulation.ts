@@ -6,9 +6,29 @@ import {
 import type {
   AcWaveform,
   Circuit,
+  ComponentType,
   SimulationResult,
   SimulationState,
 } from '../engine';
+import {
+  DIY_PRESET_ID,
+  DIY_SANDBOX_PRESET,
+  clampDiyCoords,
+  compileDiyCircuit,
+  compileDiyDisplayCircuit,
+  createDiyComponent,
+  getDiyStarterState,
+  nextDiyComponentId,
+  nextDiyJunctionId,
+  nextDiyWireId,
+} from '../data/diyCircuits';
+import type {
+  DiyCircuitState,
+  DiyComponentParams,
+  DiyRotation,
+  DiyStarterId,
+  DiyWireEndpoint,
+} from '../data/diyCircuits';
 import {
   DEFAULT_LAB08_TEMP_C,
   STARTER_LAB_PRESETS,
@@ -173,13 +193,50 @@ function sampleProbe(
   return Number.isFinite(diff) ? diff : 0;
 }
 
-function computeAdaptiveDt(preset: LabPreset, funcGen: FunctionGenSettings): number {
-  if (preset.usesFuncGen && funcGen.frequency > 0) {
+function getCircuitAcFrequency(
+  preset: LabPreset,
+  funcGen: FunctionGenSettings,
+  circuit?: Circuit,
+): { hasAc: boolean; frequency: number } {
+  if (preset.id === DIY_PRESET_ID && circuit) {
+    let maxFreq = 0;
+    for (const c of circuit.components) {
+      if (c.type === 'ac_source' && c.enabled !== false && c.frequency > 0) {
+        if (c.frequency > maxFreq) maxFreq = c.frequency;
+      }
+    }
+    return { hasAc: maxFreq > 0, frequency: maxFreq > 0 ? maxFreq : 50 };
+  }
+  return { hasAc: preset.usesFuncGen && funcGen.frequency > 0, frequency: funcGen.frequency };
+}
+
+function computeAdaptiveDt(
+  preset: LabPreset,
+  funcGen: FunctionGenSettings,
+  circuit?: Circuit,
+): number {
+  const acInfo = getCircuitAcFrequency(preset, funcGen, circuit);
+  if (acInfo.hasAc && acInfo.frequency > 0) {
     // 80 samples per AC cycle gives crisp Backward Euler accuracy and smooth DSO traces across 1 Hz .. 10 kHz
-    const targetDt = 1 / (funcGen.frequency * 80);
+    const targetDt = 1 / (acInfo.frequency * 80);
     return Math.min(Math.max(targetDt, 1e-6), 0.005);
   }
   return 0.00025;
+}
+
+function cloneDiyState(state: DiyCircuitState): DiyCircuitState {
+  return {
+    starterId: state.starterId,
+    components: state.components.map((c) => ({ ...c, params: { ...c.params } })),
+    junctions: state.junctions.map((j) => ({ ...j })),
+    wires: state.wires.map((w) => ({
+      id: w.id,
+      from: { ...w.from },
+      to: { ...w.to },
+    })),
+    ch1Probe: state.ch1Probe ? { ...state.ch1Probe } : undefined,
+    ch2Probe: state.ch2Probe ? { ...state.ch2Probe } : undefined,
+  };
 }
 
 function computeScopeMetrics(
@@ -300,6 +357,10 @@ function stepCircuitWithPsuLimit(
 ): SimulationResult {
   let res = stepTransient(baseCircuit, prevState, dt);
 
+  if (baseCircuit.id === DIY_PRESET_ID) {
+    return res;
+  }
+
   const dcComp = findBenchPsuComponent(baseCircuit);
   if (dcComp && dcComp.type === 'dc_source' && currentPsu.enabled) {
     const dcReadout = res.components[dcComp.id];
@@ -345,12 +406,13 @@ function createSnapshot(
     psuMeasuredCurrent >= currentPsu.currentLimit * 0.985 &&
     psuMeasuredVoltage < currentPsu.voltage - 0.02;
 
+  const acInfo = getCircuitAcFrequency(preset, currentFg, circuit);
   const metrics = computeScopeMetrics(
     buf,
     res,
     currentVoltsPerDiv,
-    currentFg.frequency,
-    preset.usesFuncGen,
+    acInfo.frequency,
+    acInfo.hasAc,
   );
 
   return {
@@ -369,17 +431,19 @@ function createWarmupBundle(
   currentPsu: BenchPsuSettings,
   currentFg: FunctionGenSettings,
   currentVoltsPerDiv: number,
+  ch1Probe: ScopeProbeDef = preset.ch1Probe,
+  ch2Probe: ScopeProbeDef = preset.ch2Probe,
 ) {
   let state = createInitialState(circuit);
   const buffer = createRingBuffer(DSO_BUFFER_CAPACITY);
-  const dt = computeAdaptiveDt(preset, currentFg);
+  const dt = computeAdaptiveDt(preset, currentFg, circuit);
 
   let lastRes: SimulationResult | null = null;
   for (let i = 0; i < 320; i++) {
     lastRes = stepCircuitWithPsuLimit(circuit, state, currentPsu, dt);
     state = lastRes.state;
-    const v1 = sampleProbe(lastRes.nodeVoltages, preset.ch1Probe.posNode, preset.ch1Probe.negNode);
-    const v2 = sampleProbe(lastRes.nodeVoltages, preset.ch2Probe.posNode, preset.ch2Probe.negNode);
+    const v1 = sampleProbe(lastRes.nodeVoltages, ch1Probe.posNode, ch1Probe.negNode);
+    const v2 = sampleProbe(lastRes.nodeVoltages, ch2Probe.posNode, ch2Probe.negNode);
     pushSample(buffer, lastRes.time, v1, v2, dt);
   }
 
@@ -416,9 +480,19 @@ export function useSimulation() {
     [],
   );
 
-  const initialPreset = useMemo(
-    () => getPresetById(initialHash?.presetId ?? STARTER_LAB_PRESETS[0].id),
+  const initialIsDiy = initialHash?.presetId === DIY_PRESET_ID;
+
+  const initialDiyState = useMemo<DiyCircuitState>(
+    () => (initialHash?.diyCircuit ? cloneDiyState(initialHash.diyCircuit) : getDiyStarterState('led-5v')),
     [initialHash],
+  );
+
+  const initialPreset = useMemo(
+    () =>
+      initialIsDiy
+        ? DIY_SANDBOX_PRESET
+        : getPresetById(initialHash?.presetId ?? STARTER_LAB_PRESETS[0].id),
+    [initialHash, initialIsDiy],
   );
 
   const initialPsu = useMemo<BenchPsuSettings>(
@@ -445,7 +519,7 @@ export function useSimulation() {
   const initialLab08TempC = initialHash?.lab08TempC ?? DEFAULT_LAB08_TEMP_C;
 
   const initialFaultState = useMemo<FaultQuizState>(() => {
-    if (!initialHash?.faultInjection) return INITIAL_FAULT_QUIZ_STATE;
+    if (initialIsDiy || !initialHash?.faultInjection) return INITIAL_FAULT_QUIZ_STATE;
     const base = initialPreset.buildCircuit(initialPsu, initialFuncGen, false, {
       lab08TempC: initialLab08TempC,
     });
@@ -461,10 +535,17 @@ export function useSimulation() {
       totalQuestions: 1,
       lastWrongComponentId: null,
     };
-  }, [initialFuncGen, initialHash, initialLab08TempC, initialPreset, initialPsu]);
+  }, [initialFuncGen, initialHash, initialIsDiy, initialLab08TempC, initialPreset, initialPsu]);
 
   const [presetId, setPresetId] = useState<string>(initialPreset.id);
-  const [viewMode, setViewMode] = useState<ViewMode>(initialHash?.viewMode ?? 'breadboard');
+  const [diyState, setDiyState] = useState<DiyCircuitState>(initialDiyState);
+  const [canUndoDiy, setCanUndoDiy] = useState<boolean>(false);
+  const diyHistoryRef = useRef<DiyCircuitState[]>([]);
+  const diyStateRef = useRef<DiyCircuitState>(initialDiyState);
+
+  const [viewMode, setViewMode] = useState<ViewMode>(
+    initialHash?.viewMode ?? (initialIsDiy ? 'schematic' : 'breadboard'),
+  );
   const [isRunning, setIsRunning] = useState<boolean>(true);
   const [speed, setSpeed] = useState<number>(0.45);
   const [faultQuiz, setFaultQuiz] = useState<FaultQuizState>(initialFaultState);
@@ -479,17 +560,28 @@ export function useSimulation() {
 
   const [componentOverrides, setComponentOverrides] =
     useState<Record<string, ComponentOverride>>(initialOverrides);
-  const [ch1Probe, setCh1Probe] = useState<ScopeProbeDef>(initialPreset.ch1Probe);
-  const [ch2Probe, setCh2Probe] = useState<ScopeProbeDef>(initialPreset.ch2Probe);
+  const [ch1Probe, setCh1Probe] = useState<ScopeProbeDef>(
+    initialIsDiy ? (initialDiyState.ch1Probe ?? DIY_SANDBOX_PRESET.ch1Probe) : initialPreset.ch1Probe,
+  );
+  const [ch2Probe, setCh2Probe] = useState<ScopeProbeDef>(
+    initialIsDiy ? (initialDiyState.ch2Probe ?? DIY_SANDBOX_PRESET.ch2Probe) : initialPreset.ch2Probe,
+  );
 
-  const activePreset = useMemo(() => getPresetById(presetId), [presetId]);
-  const faultInjection = faultQuiz.active;
-  const activeFaultScenario = faultQuiz.active ? faultQuiz.scenario : null;
+  const isDiyMode = presetId === DIY_PRESET_ID;
+  const activePreset = useMemo(
+    () => (isDiyMode ? DIY_SANDBOX_PRESET : getPresetById(presetId)),
+    [isDiyMode, presetId],
+  );
+  const faultInjection = !isDiyMode && faultQuiz.active;
+  const activeFaultScenario = !isDiyMode && faultQuiz.active ? faultQuiz.scenario : null;
 
   /** Clean base circuit (no secret fault mutated onto labels). */
   const rawPresetCircuit = useMemo(
-    () => activePreset.buildCircuit(psu, funcGen, false, { lab08TempC }),
-    [activePreset, psu, funcGen, lab08TempC],
+    () =>
+      isDiyMode
+        ? compileDiyCircuit(diyState)
+        : activePreset.buildCircuit(psu, funcGen, false, { lab08TempC }),
+    [activePreset, diyState, funcGen, isDiyMode, lab08TempC, psu],
   );
 
   /**
@@ -497,33 +589,48 @@ export function useSimulation() {
    * Keeps nominal component labels/color bands during active Fault Quiz so the faulty part stays hidden!
    */
   const displayCircuit = useMemo(
-    () => applyComponentOverrides(rawPresetCircuit, componentOverrides, true),
-    [rawPresetCircuit, componentOverrides],
+    () =>
+      isDiyMode
+        ? compileDiyDisplayCircuit(diyState)
+        : applyComponentOverrides(rawPresetCircuit, componentOverrides, true),
+    [componentOverrides, diyState, isDiyMode, rawPresetCircuit],
   );
 
   /** Active electrical circuit passed into the MNA solver (omits bypassed caps + applies secret fault). */
   const activeCircuit = useMemo(() => {
+    if (isDiyMode) return rawPresetCircuit;
     const withOverrides = applyComponentOverrides(rawPresetCircuit, componentOverrides, false);
     return applyFaultScenario(withOverrides, activeFaultScenario);
-  }, [rawPresetCircuit, componentOverrides, activeFaultScenario]);
+  }, [activeFaultScenario, componentOverrides, isDiyMode, rawPresetCircuit]);
 
   // Pure one-time initial warmup
-  const [initialWarmup] = useState(() =>
-    createWarmupBundle(
-      buildSolverCircuit(
-        initialPreset,
-        initialPsu,
-        initialFuncGen,
-        initialOverrides,
-        initialLab08TempC,
-        initialFaultState.active ? initialFaultState.scenario : null,
-      ),
+  const [initialWarmup] = useState(() => {
+    const initCircuit = initialIsDiy
+      ? compileDiyCircuit(initialDiyState)
+      : buildSolverCircuit(
+          initialPreset,
+          initialPsu,
+          initialFuncGen,
+          initialOverrides,
+          initialLab08TempC,
+          initialFaultState.active ? initialFaultState.scenario : null,
+        );
+    const initCh1 = initialIsDiy
+      ? (initialDiyState.ch1Probe ?? DIY_SANDBOX_PRESET.ch1Probe)
+      : initialPreset.ch1Probe;
+    const initCh2 = initialIsDiy
+      ? (initialDiyState.ch2Probe ?? DIY_SANDBOX_PRESET.ch2Probe)
+      : initialPreset.ch2Probe;
+    return createWarmupBundle(
+      initCircuit,
       initialPreset,
       initialPsu,
       initialFuncGen,
       initialPreset.defaultVoltsPerDiv,
-    ),
-  );
+      initCh1,
+      initCh2,
+    );
+  });
 
   // Refs for hot 60fps loop (zero React allocations per step)
   const circuitRef = useRef<Circuit>(activeCircuit);
@@ -557,6 +664,7 @@ export function useSimulation() {
     faultScenarioRef.current = activeFaultScenario;
     ch1ProbeRef.current = ch1Probe;
     ch2ProbeRef.current = ch2Probe;
+    diyStateRef.current = diyState;
   }, [
     activeCircuit,
     activeFaultScenario,
@@ -564,6 +672,7 @@ export function useSimulation() {
     ch1Probe,
     ch2Probe,
     componentOverrides,
+    diyState,
     funcGen,
     lab08TempC,
     psu,
@@ -610,19 +719,21 @@ export function useSimulation() {
       currentPsu: BenchPsuSettings,
       currentFg: FunctionGenSettings,
       currentVoltsPerDiv: number,
+      overrideCh1?: ScopeProbeDef,
+      overrideCh2?: ScopeProbeDef,
     ): SimulationSnapshot => {
       circuitRef.current = circuit;
       presetRef.current = preset;
       psuRef.current = currentPsu;
       funcGenRef.current = currentFg;
       voltsPerDivRef.current = currentVoltsPerDiv;
-      ch1ProbeRef.current = preset.ch1Probe;
-      ch2ProbeRef.current = preset.ch2Probe;
+      ch1ProbeRef.current = overrideCh1 ?? preset.ch1Probe;
+      ch2ProbeRef.current = overrideCh2 ?? preset.ch2Probe;
 
       simStateRef.current = createInitialState(circuit);
       clearRingBuffer(dsoBufferRef.current);
 
-      const dt = computeAdaptiveDt(preset, currentFg);
+      const dt = computeAdaptiveDt(preset, currentFg, circuit);
       let lastRes: SimulationResult | null = null;
       for (let i = 0; i < 320; i++) {
         lastRes = executeSingleStep(dt);
@@ -647,12 +758,14 @@ export function useSimulation() {
 
       const preset = presetRef.current;
       const fg = funcGenRef.current;
-      const dt = computeAdaptiveDt(preset, fg);
+      const circuit = circuitRef.current;
+      const dt = computeAdaptiveDt(preset, fg, circuit);
+      const acInfo = getCircuitAcFrequency(preset, fg, circuit);
 
       const speedVal = speedRef.current;
       const simRate =
-        preset.usesFuncGen && fg.frequency > 0
-          ? (speedVal * 5.0) / fg.frequency
+        acInfo.hasAc && acInfo.frequency > 0
+          ? (speedVal * 5.0) / acInfo.frequency
           : speedVal * 0.12;
 
       timeAccumulator += elapsedSec * simRate;
@@ -695,7 +808,7 @@ export function useSimulation() {
       psuRef.current = nextPsu;
       funcGenRef.current = nextFg;
       if (!isRunning) {
-        const dt = computeAdaptiveDt(nextPreset, nextFg);
+        const dt = computeAdaptiveDt(nextPreset, nextFg, nextCircuit);
         const res = executeSingleStep(dt);
         setSnapshot(buildSnapshotFromResult(res));
       }
@@ -705,6 +818,40 @@ export function useSimulation() {
 
   const selectPreset = useCallback(
     (nextPresetId: string) => {
+      if (nextPresetId === DIY_PRESET_ID) {
+        setPresetId(DIY_PRESET_ID);
+        setFaultQuiz((prev) => ({
+          ...INITIAL_FAULT_QUIZ_STATE,
+          solvedCount: prev.solvedCount,
+          totalQuestions: prev.totalQuestions,
+        }));
+        faultScenarioRef.current = null;
+        setComponentOverrides({});
+        overridesRef.current = {};
+
+        const curDiy = diyStateRef.current;
+        const p1 = curDiy.ch1Probe ?? DIY_SANDBOX_PRESET.ch1Probe;
+        const p2 = curDiy.ch2Probe ?? DIY_SANDBOX_PRESET.ch2Probe;
+        setCh1Probe(p1);
+        setCh2Probe(p2);
+        setVoltsPerDiv(DIY_SANDBOX_PRESET.defaultVoltsPerDiv);
+        setTimePerDiv(DIY_SANDBOX_PRESET.defaultTimePerDiv);
+        setVerticalPosition(0);
+
+        const nextCircuit = compileDiyCircuit(curDiy);
+        const nextSnap = prewarmSimulation(
+          nextCircuit,
+          DIY_SANDBOX_PRESET,
+          psuRef.current,
+          funcGenRef.current,
+          DIY_SANDBOX_PRESET.defaultVoltsPerDiv,
+          p1,
+          p2,
+        );
+        setSnapshot(nextSnap);
+        return;
+      }
+
       const nextPreset = getPresetById(nextPresetId);
       setPresetId(nextPreset.id);
       setPsuState(nextPreset.defaultPsu);
@@ -749,7 +896,7 @@ export function useSimulation() {
 
   const singleStep = useCallback(() => {
     setIsRunning(false);
-    const dt = computeAdaptiveDt(presetRef.current, funcGenRef.current);
+    const dt = computeAdaptiveDt(presetRef.current, funcGenRef.current, circuitRef.current);
     let res = latestResultRef.current;
     for (let i = 0; i < 4; i++) {
       res = executeSingleStep(dt);
@@ -998,6 +1145,263 @@ export function useSimulation() {
     [activePreset, refreshIfPaused],
   );
 
+  const pushDiyUndoSnapshot = useCallback((snapshotState: DiyCircuitState) => {
+    diyHistoryRef.current.push(cloneDiyState(snapshotState));
+    if (diyHistoryRef.current.length > 40) {
+      diyHistoryRef.current.shift();
+    }
+    setCanUndoDiy(diyHistoryRef.current.length > 0);
+  }, []);
+
+  const syncDiyCircuitImmediate = useCallback(
+    (nextDiy: DiyCircuitState, rewarm = false) => {
+      diyStateRef.current = nextDiy;
+      setDiyState(nextDiy);
+      const nextCircuit = compileDiyCircuit(nextDiy);
+      circuitRef.current = nextCircuit;
+      if (rewarm) {
+        const p1 = nextDiy.ch1Probe ?? DIY_SANDBOX_PRESET.ch1Probe;
+        const p2 = nextDiy.ch2Probe ?? DIY_SANDBOX_PRESET.ch2Probe;
+        setCh1Probe(p1);
+        setCh2Probe(p2);
+        const snap = prewarmSimulation(
+          nextCircuit,
+          DIY_SANDBOX_PRESET,
+          psuRef.current,
+          funcGenRef.current,
+          voltsPerDivRef.current,
+          p1,
+          p2,
+        );
+        setSnapshot(snap);
+      } else {
+        const dt = computeAdaptiveDt(DIY_SANDBOX_PRESET, funcGenRef.current, nextCircuit);
+        const res = executeSingleStep(dt);
+        setSnapshot(buildSnapshotFromResult(res));
+      }
+    },
+    [buildSnapshotFromResult, executeSingleStep, prewarmSimulation],
+  );
+
+  const loadDiyStarter = useCallback(
+    (starterId: DiyStarterId) => {
+      pushDiyUndoSnapshot(diyStateRef.current);
+      const next = getDiyStarterState(starterId);
+      syncDiyCircuitImmediate(next, true);
+    },
+    [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
+  );
+
+  const placeDiyComponent = useCallback(
+    (type: ComponentType, x: number, y: number): string => {
+      const cur = diyStateRef.current;
+      pushDiyUndoSnapshot(cur);
+      const created = createDiyComponent(type, x, y, cur.components);
+      const next: DiyCircuitState = {
+        ...cur,
+        starterId: 'custom',
+        components: [...cur.components, created],
+      };
+      syncDiyCircuitImmediate(next, false);
+      return created.id;
+    },
+    [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
+  );
+
+  const startMoveDiyComponent = useCallback(() => {
+    pushDiyUndoSnapshot(diyStateRef.current);
+  }, [pushDiyUndoSnapshot]);
+
+  const moveDiyComponent = useCallback(
+    (id: string, x: number, y: number) => {
+      const cur = diyStateRef.current;
+      const existing = cur.components.find((c) => c.id === id);
+      if (!existing || (existing.x === x && existing.y === y)) return;
+      const next: DiyCircuitState = {
+        ...cur,
+        starterId: 'custom',
+        components: cur.components.map((c) => (c.id === id ? { ...c, x, y } : c)),
+      };
+      diyStateRef.current = next;
+      setDiyState(next);
+    },
+    [],
+  );
+
+  const rotateDiyComponent = useCallback(
+    (id: string) => {
+      const cur = diyStateRef.current;
+      pushDiyUndoSnapshot(cur);
+      const next: DiyCircuitState = {
+        ...cur,
+        starterId: 'custom',
+        components: cur.components.map((c) =>
+          c.id === id ? { ...c, rotation: (((c.rotation + 90) % 360) as DiyRotation) } : c,
+        ),
+      };
+      syncDiyCircuitImmediate(next, false);
+    },
+    [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
+  );
+
+  const duplicateDiyComponent = useCallback(
+    (id: string): string | null => {
+      const cur = diyStateRef.current;
+      const target = cur.components.find((c) => c.id === id);
+      if (!target) return null;
+      pushDiyUndoSnapshot(cur);
+      const pos = clampDiyCoords(target.x + 40, target.y + 40);
+      const dupId = nextDiyComponentId(target.type, cur.components);
+      const next: DiyCircuitState = {
+        ...cur,
+        starterId: 'custom',
+        components: [
+          ...cur.components,
+          {
+            id: dupId,
+            type: target.type,
+            x: pos.x,
+            y: pos.y,
+            rotation: target.rotation,
+            params: { ...target.params },
+          },
+        ],
+      };
+      syncDiyCircuitImmediate(next, false);
+      return dupId;
+    },
+    [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
+  );
+
+  const deleteDiyComponent = useCallback(
+    (id: string) => {
+      const cur = diyStateRef.current;
+      pushDiyUndoSnapshot(cur);
+      const nextWires = cur.wires.filter(
+        (w) =>
+          !(w.from.kind === 'pin' && w.from.componentId === id) &&
+          !(w.to.kind === 'pin' && w.to.componentId === id),
+      );
+      // Clean up orphaned junctions with zero attached wires
+      const usedJunctions = new Set<string>();
+      for (const w of nextWires) {
+        if (w.from.kind === 'junction') usedJunctions.add(w.from.junctionId);
+        if (w.to.kind === 'junction') usedJunctions.add(w.to.junctionId);
+      }
+      const next: DiyCircuitState = {
+        ...cur,
+        starterId: 'custom',
+        components: cur.components.filter((c) => c.id !== id),
+        wires: nextWires,
+        junctions: cur.junctions.filter((j) => usedJunctions.has(j.id)),
+      };
+      syncDiyCircuitImmediate(next, false);
+    },
+    [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
+  );
+
+  const updateDiyComponentParams = useCallback(
+    (id: string, patch: Partial<DiyComponentParams>) => {
+      const cur = diyStateRef.current;
+      const next: DiyCircuitState = {
+        ...cur,
+        starterId: 'custom',
+        components: cur.components.map((c) =>
+          c.id === id ? { ...c, params: { ...c.params, ...patch } } : c,
+        ),
+      };
+      syncDiyCircuitImmediate(next, false);
+    },
+    [syncDiyCircuitImmediate],
+  );
+
+  const addDiyWire = useCallback(
+    (from: DiyWireEndpoint, to: DiyWireEndpoint) => {
+      const cur = diyStateRef.current;
+      const same = (a: DiyWireEndpoint, b: DiyWireEndpoint) =>
+        a.kind === b.kind &&
+        (a.kind === 'pin' && b.kind === 'pin'
+          ? a.componentId === b.componentId && a.pinId === b.pinId
+          : a.kind === 'junction' && b.kind === 'junction' && a.junctionId === b.junctionId);
+      if (same(from, to)) return;
+      const duplicate = cur.wires.some(
+        (w) => (same(w.from, from) && same(w.to, to)) || (same(w.from, to) && same(w.to, from)),
+      );
+      if (duplicate) return;
+
+      pushDiyUndoSnapshot(cur);
+      const wireId = nextDiyWireId(cur.wires);
+      const next: DiyCircuitState = {
+        ...cur,
+        starterId: 'custom',
+        wires: [...cur.wires, { id: wireId, from, to }],
+      };
+      syncDiyCircuitImmediate(next, false);
+    },
+    [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
+  );
+
+  const splitDiyWireAndConnect = useCallback(
+    (wireId: string, x: number, y: number, from: DiyWireEndpoint) => {
+      const cur = diyStateRef.current;
+      const targetWire = cur.wires.find((w) => w.id === wireId);
+      if (!targetWire) return;
+
+      pushDiyUndoSnapshot(cur);
+      const junctionId = nextDiyJunctionId(cur.junctions);
+      const junctionEp: DiyWireEndpoint = { kind: 'junction', junctionId };
+      const remaining = cur.wires.filter((w) => w.id !== wireId);
+      const wAId = nextDiyWireId(remaining);
+      const wA = { id: wAId, from: targetWire.from, to: junctionEp };
+      const wBId = nextDiyWireId([...remaining, wA]);
+      const wB = { id: wBId, from: junctionEp, to: targetWire.to };
+      const wCId = nextDiyWireId([...remaining, wA, wB]);
+      const wC = { id: wCId, from, to: junctionEp };
+
+      const next: DiyCircuitState = {
+        ...cur,
+        starterId: 'custom',
+        junctions: [...cur.junctions, { id: junctionId, x, y }],
+        wires: [...remaining, wA, wB, wC],
+      };
+      syncDiyCircuitImmediate(next, false);
+    },
+    [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
+  );
+
+  const deleteDiyWire = useCallback(
+    (wireId: string) => {
+      const cur = diyStateRef.current;
+      pushDiyUndoSnapshot(cur);
+      const nextWires = cur.wires.filter((w) => w.id !== wireId);
+      const usedJunctions = new Set<string>();
+      for (const w of nextWires) {
+        if (w.from.kind === 'junction') usedJunctions.add(w.from.junctionId);
+        if (w.to.kind === 'junction') usedJunctions.add(w.to.junctionId);
+      }
+      const next: DiyCircuitState = {
+        ...cur,
+        starterId: 'custom',
+        wires: nextWires,
+        junctions: cur.junctions.filter((j) => usedJunctions.has(j.id)),
+      };
+      syncDiyCircuitImmediate(next, false);
+    },
+    [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
+  );
+
+  const undoDiy = useCallback(() => {
+    const prev = diyHistoryRef.current.pop();
+    setCanUndoDiy(diyHistoryRef.current.length > 0);
+    if (!prev) return;
+    syncDiyCircuitImmediate(prev, false);
+  }, [syncDiyCircuitImmediate]);
+
+  const clearDiy = useCallback(() => {
+    pushDiyUndoSnapshot(diyStateRef.current);
+    syncDiyCircuitImmediate(getDiyStarterState('blank'), true);
+  }, [pushDiyUndoSnapshot, syncDiyCircuitImmediate]);
+
   const assignProbe = useCallback(
     (channel: 'ch1' | 'ch2', probe: ScopeProbeDef) => {
       if (channel === 'ch1') {
@@ -1007,6 +1411,14 @@ export function useSimulation() {
         setCh2Probe(probe);
         ch2ProbeRef.current = probe;
       }
+      if (presetRef.current.id === DIY_PRESET_ID) {
+        const nextDiy: DiyCircuitState = {
+          ...diyStateRef.current,
+          ...(channel === 'ch1' ? { ch1Probe: probe } : { ch2Probe: probe }),
+        };
+        diyStateRef.current = nextDiy;
+        setDiyState(nextDiy);
+      }
       if (!isRunning && latestResultRef.current) {
         setSnapshot(buildSnapshotFromResult(latestResultRef.current));
       }
@@ -1015,6 +1427,15 @@ export function useSimulation() {
   );
 
   const resetProbes = useCallback(() => {
+    if (presetRef.current.id === DIY_PRESET_ID) {
+      const p1 = DIY_SANDBOX_PRESET.ch1Probe;
+      const p2 = DIY_SANDBOX_PRESET.ch2Probe;
+      setCh1Probe(p1);
+      setCh2Probe(p2);
+      ch1ProbeRef.current = p1;
+      ch2ProbeRef.current = p2;
+      return;
+    }
     setCh1Probe(activePreset.ch1Probe);
     setCh2Probe(activePreset.ch2Probe);
     ch1ProbeRef.current = activePreset.ch1Probe;
@@ -1037,6 +1458,15 @@ export function useSimulation() {
       viewMode,
       lab08TempC,
       faultInjection,
+      ...(presetId === DIY_PRESET_ID
+        ? {
+            diyCircuit: {
+              ...diyStateRef.current,
+              ch1Probe: ch1ProbeRef.current,
+              ch2Probe: ch2ProbeRef.current,
+            },
+          }
+        : {}),
     };
     const hash = encodeLabStateToHash(payload);
     const url = buildShareUrl(payload);
@@ -1056,6 +1486,22 @@ export function useSimulation() {
   return {
     presets: STARTER_LAB_PRESETS,
     activePreset,
+    isDiyMode,
+    diyState,
+    canUndoDiy,
+    loadDiyStarter,
+    placeDiyComponent,
+    startMoveDiyComponent,
+    moveDiyComponent,
+    rotateDiyComponent,
+    duplicateDiyComponent,
+    deleteDiyComponent,
+    updateDiyComponentParams,
+    addDiyWire,
+    splitDiyWireAndConnect,
+    deleteDiyWire,
+    undoDiy,
+    clearDiy,
     activeCircuit,
     displayCircuit,
     componentOverrides,

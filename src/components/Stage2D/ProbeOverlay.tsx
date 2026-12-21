@@ -1,4 +1,4 @@
-import { Crosshair, RotateCcw, X } from 'lucide-react';
+import { Crosshair, RotateCcw, Trash2, X } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import type { ScopeProbeDef } from '../../data/starterCircuits';
 import type { Point2D } from './breadboardGeometry';
@@ -14,6 +14,7 @@ export interface ProbeOverlayProps {
   onAssignCh1: () => void;
   onAssignCh2: () => void;
   onResetProbes: () => void;
+  onDeleteWire?: () => void;
   onClose: () => void;
 }
 
@@ -32,6 +33,7 @@ export function ProbeOverlay({
   onAssignCh1,
   onAssignCh2,
   onResetProbes,
+  onDeleteWire,
   onClose,
 }: ProbeOverlayProps) {
   const isCh1 =
@@ -152,12 +154,23 @@ export function ProbeOverlay({
         <button
           type="button"
           onClick={onResetProbes}
-          title="Restore lab default CH1/CH2 probes"
-          aria-label="Restore lab default CH1 and CH2 probes"
+          title="Restore default CH1/CH2 probes"
+          aria-label="Restore default CH1 and CH2 probes"
           className="p-1 rounded bg-slate-800/80 text-[#94A3B8] border border-slate-700 hover:text-[#F1F5F9] hover:border-slate-500 transition-colors cursor-pointer"
         >
           <RotateCcw size={11} />
         </button>
+        {onDeleteWire && (
+          <button
+            type="button"
+            onClick={onDeleteWire}
+            title="Delete selected wire (Del)"
+            aria-label="Delete selected wire"
+            className="p-1 rounded bg-red-950/75 text-red-300 border border-red-500/50 hover:bg-red-900/80 hover:text-red-100 transition-colors cursor-pointer"
+          >
+            <Trash2 size={11} />
+          </button>
+        )}
       </div>
     </aside>
   );

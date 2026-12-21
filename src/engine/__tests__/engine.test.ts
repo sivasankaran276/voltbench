@@ -532,5 +532,120 @@ describe('VoltBench Physics Engine', () => {
       expect(shortRes.explanation.length).toBeGreaterThanOrEqual(3);
       expect(shortRes.explanation.length).toBeLessThanOrEqual(4);
     });
+
+    it('potentiometer divides voltage cleanly across midpoint and arbitrary wiper positions', () => {
+      const buildPotCircuit = (position: number): Circuit => ({
+        name: 'Potentiometer Divider',
+        components: [
+          { id: 'GND', type: 'ground', terminals: { gnd: 'gnd' } },
+          {
+            id: 'V1',
+            type: 'dc_source',
+            label: 'V1',
+            terminals: { pos: 'vcc', neg: 'gnd' },
+            voltage: 10,
+          },
+          {
+            id: 'POT1',
+            type: 'potentiometer',
+            label: 'POT1',
+            terminals: { a: 'vcc', wiper: 'v_w', b: 'gnd' },
+            resistance: 10000,
+            position,
+          },
+        ],
+      });
+
+      // Midpoint (position = 0.5) -> R1 = 5k, R2 = 5k -> V_wiper = 5.0 V
+      const mid = solveDC(buildPotCircuit(0.5));
+      expect(mid.converged).toBe(true);
+      expect(mid.faults).toHaveLength(0);
+      expect(mid.nodeVoltages['v_w']).toBeCloseTo(5.0, 3);
+      expect(mid.components['POT1'].r1).toBeCloseTo(5000, 1);
+      expect(mid.components['POT1'].r2).toBeCloseTo(5000, 1);
+      expect(mid.explanation.some((line) => line.includes('Potentiometer') && line.includes('50%'))).toBe(true);
+
+      // position = 0.25 -> R1 = 2.5k, R2 = 7.5k -> V_wiper = 10 * 7.5 / 10 = 7.5 V
+      const quarter = solveDC(buildPotCircuit(0.25));
+      expect(quarter.converged).toBe(true);
+      expect(quarter.nodeVoltages['v_w']).toBeCloseTo(7.5, 3);
+
+      // position = 0.80 -> R1 = 8k, R2 = 2k -> V_wiper = 10 * 2 / 10 = 2.0 V
+      const eighty = solveDC(buildPotCircuit(0.8));
+      expect(eighty.converged).toBe(true);
+      expect(eighty.nodeVoltages['v_w']).toBeCloseTo(2.0, 3);
+
+      // Extreme endpoints stay numerically finite via max(1e-3, ...)
+      const zero = solveDC(buildPotCircuit(0));
+      const full = solveDC(buildPotCircuit(1));
+      assertAllFinite(zero.nodeVoltages);
+      assertAllFinite(full.nodeVoltages);
+      expect(zero.nodeVoltages['v_w']).toBeCloseTo(10.0, 2);
+      expect(full.nodeVoltages['v_w']).toBeCloseTo(0.0, 2);
+    });
+
+    it('Zener diode regulates reverse breakdown at 5.1V, blocks below Vz, and conducts forward at 0.7V', () => {
+      const buildZenerReg = (vin: number): Circuit => ({
+        name: 'Zener 5.1V Regulator',
+        components: [
+          { id: 'GND', type: 'ground', terminals: { gnd: 'gnd' } },
+          {
+            id: 'V1',
+            type: 'dc_source',
+            label: 'V1',
+            terminals: { pos: 'vin', neg: 'gnd' },
+            voltage: vin,
+          },
+          {
+            id: 'R1',
+            type: 'resistor',
+            label: 'R1',
+            terminals: { a: 'vin', b: 'vout' },
+            resistance: 220,
+            ratedPower: 1.0,
+          },
+          {
+            id: 'Z1',
+            type: 'zener',
+            label: 'Z1',
+            terminals: { anode: 'gnd', cathode: 'vout' },
+            vf: 0.7,
+            vz: 5.1,
+          },
+          {
+            id: 'RL',
+            type: 'resistor',
+            label: 'RL',
+            terminals: { a: 'vout', b: 'gnd' },
+            resistance: 1000,
+          },
+        ],
+      });
+
+      // 12V input -> Zener enters reverse breakdown and regulates vout ≈ 5.1 V
+      const reg = solveDC(buildZenerReg(12));
+      expect(reg.converged).toBe(true);
+      expect(reg.faults).toHaveLength(0);
+      expect(reg.nodeVoltages['vout']).toBeGreaterThan(5.05);
+      expect(reg.nodeVoltages['vout']).toBeLessThan(5.2);
+      expect(reg.components['Z1'].zenerState).toBe('breakdown');
+      expect(reg.components['Z1'].conducting).toBe(true);
+      expect(reg.components['Z1'].current).toBeLessThan(-0.02); // Reverse shunt current > 20 mA
+      expect(reg.explanation.some((line) => line.includes('Zener') && line.includes('breakdown'))).toBe(true);
+
+      // 4V input -> below 5.1V Zener breakdown (divider gives 4 * 1000 / 1220 ≈ 3.28 V) -> blocking
+      const belowVz = solveDC(buildZenerReg(4));
+      expect(belowVz.converged).toBe(true);
+      expect(belowVz.components['Z1'].zenerState).toBe('blocking');
+      expect(belowVz.components['Z1'].conducting).toBe(false);
+      expect(belowVz.nodeVoltages['vout']).toBeCloseTo((4 * 1000) / 1220, 2);
+
+      // -5V input -> Zener is forward-biased (anode=GND > cathode=vout) -> clamps at ~ -0.7 V
+      const fwd = solveDC(buildZenerReg(-5));
+      expect(fwd.converged).toBe(true);
+      expect(fwd.components['Z1'].zenerState).toBe('forward');
+      expect(fwd.components['Z1'].conducting).toBe(true);
+      expect(fwd.nodeVoltages['vout']).toBeCloseTo(-0.7, 1);
+    });
   });
 });

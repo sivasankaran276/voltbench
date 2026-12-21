@@ -24,14 +24,20 @@ export interface BreadboardWireDef {
 
 export type BreadboardComponentKind =
   | 'resistor'
+  | 'potentiometer'
   | 'capacitor'
+  | 'inductor'
   | 'diode'
+  | 'zener'
   | 'led'
   | 'dip8'
   | 'switch'
   | 'transformer'
   | 'relay'
-  | 'dc_motor';
+  | 'dc_motor'
+  | 'dc_source'
+  | 'ac_source'
+  | 'ground';
 
 export interface BreadboardComponentPlacement {
   componentId: string;

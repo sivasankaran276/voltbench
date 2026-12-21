@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import {
+  DIY_PRESET_ID,
+  compileDiyCircuit,
+  getDiyStarterState,
+} from '../../data/diyCircuits';
 import { STARTER_LAB_PRESETS } from '../../data/starterCircuits';
-import { runTransient } from '../../engine';
+import { runTransient, solveDC } from '../../engine';
 import {
   applyFaultScenario,
   getFaultCandidatesForPreset,
@@ -84,6 +89,91 @@ describe('Shareable Lab Links (#lab=<lz-string>)', () => {
 
     const fullUrl = buildShareUrl(original, 'https://voltbench.edu', '/app');
     expect(fullUrl).toBe(`https://voltbench.edu/app${hash}`);
+  });
+
+  it('round-trips complete custom DIY circuit state (components, coordinates, rotations, params, wires, junctions, probes)', () => {
+    const zenerStarter = getDiyStarterState('zener-5v1');
+    // Add a custom potentiometer to verify all DIY parameters round-trip cleanly
+    const customDiy = {
+      ...zenerStarter,
+      starterId: 'custom' as const,
+      components: [
+        ...zenerStarter.components,
+        {
+          id: 'POT1',
+          type: 'potentiometer' as const,
+          x: 840,
+          y: 260,
+          rotation: 180 as const,
+          params: { resistance: 50000, position: 0.35, ratedPower: 0.5 },
+        },
+      ],
+      ch1Probe: { label: 'Input 12V', posNode: 'V1.pos' },
+      ch2Probe: { label: 'Regulated 5.1V', posNode: 'Z1.cathode' },
+    };
+
+    const original: SharedLabState = {
+      presetId: DIY_PRESET_ID,
+      psu: { voltage: 5, currentLimit: 1, enabled: true },
+      funcGen: { waveform: 'sine', frequency: 50, amplitudeVpp: 10, enabled: true },
+      componentOverrides: {},
+      viewMode: '3d',
+      lab08TempC: 45,
+      diyCircuit: customDiy,
+    };
+
+    const hash = encodeLabStateToHash(original);
+    expect(hash.startsWith('#lab=')).toBe(true);
+
+    const decoded = decodeLabStateFromHash(hash);
+    expect(decoded).not.toBeNull();
+    expect(decoded?.presetId).toBe(DIY_PRESET_ID);
+    expect(decoded?.viewMode).toBe('3d');
+    expect(decoded?.diyCircuit).toBeDefined();
+    expect(decoded?.diyCircuit?.components).toHaveLength(customDiy.components.length);
+    expect(decoded?.diyCircuit?.wires).toEqual(customDiy.wires);
+    expect(decoded?.diyCircuit?.junctions).toEqual(customDiy.junctions);
+    expect(decoded?.diyCircuit?.ch1Probe).toEqual(customDiy.ch1Probe);
+    expect(decoded?.diyCircuit?.ch2Probe).toEqual(customDiy.ch2Probe);
+
+    const decodedPot = decoded?.diyCircuit?.components.find((c) => c.id === 'POT1');
+    expect(decodedPot).toMatchObject({
+      type: 'potentiometer',
+      x: 840,
+      y: 260,
+      rotation: 180,
+      params: { resistance: 50000, position: 0.35, ratedPower: 0.5 },
+    });
+
+    // Verify decoded DIY circuit compiles and solves accurately with MNA
+    const compiled = compileDiyCircuit(decoded!.diyCircuit!);
+    const res = solveDC(compiled);
+    expect(res.converged).toBe(true);
+    expect(res.nodeVoltages['Z1.cathode']).toBeGreaterThan(5.05);
+    expect(res.nodeVoltages['Z1.cathode']).toBeLessThan(5.2);
+  });
+
+  it('verifies all three DIY starter presets compile and solve cleanly without NaN', () => {
+    // Blank Canvas
+    const blank = solveDC(compileDiyCircuit(getDiyStarterState('blank')));
+    expect(blank.converged).toBe(true);
+    expect(blank.faults).toHaveLength(0);
+
+    // 5V LED Starter -> ~13.6 mA, illuminated, 0 faults
+    const led = solveDC(compileDiyCircuit(getDiyStarterState('led-5v')));
+    expect(led.converged).toBe(true);
+    expect(led.faults).toHaveLength(0);
+    expect(led.components['LED1'].conducting).toBe(true);
+    expect(led.components['LED1'].burnedOut).toBe(false);
+    expect(led.components['LED1'].current).toBeGreaterThan(0.012);
+    expect(led.components['LED1'].current).toBeLessThan(0.016);
+
+    // Zener Regulator Starter -> ~5.10 V regulated, breakdown state, 0 faults
+    const zener = solveDC(compileDiyCircuit(getDiyStarterState('zener-5v1')));
+    expect(zener.converged).toBe(true);
+    expect(zener.faults).toHaveLength(0);
+    expect(zener.components['Z1'].zenerState).toBe('breakdown');
+    expect(zener.nodeVoltages['Z1.cathode']).toBeCloseTo(5.1, 1);
   });
 
   it('gracefully returns null for empty, malformed, or corrupted URL hashes', () => {
