@@ -873,6 +873,11 @@ export function SchematicStage({
     [layout.nodes, probedNodeId],
   );
 
+  const probeableNodeIds = useMemo(
+    () => new Set(layout.nodes.map((n) => n.nodeId)),
+    [layout.nodes],
+  );
+
   return (
     <svg
       viewBox={`0 0 ${layout.viewBox.width} ${layout.viewBox.height}`}
@@ -934,29 +939,48 @@ export function SchematicStage({
           const isGround = result.nodes[wire.nodeId]?.isGround ?? wire.nodeId === 'gnd';
           const color = voltageToColor(nodeVoltage, isGround);
           const d = polylineToSvgPath(wire.points);
+          const canProbe = probeableNodeIds.has(wire.nodeId);
 
           return (
-            <g key={wire.id} pointerEvents="none">
-              {/* Subtle outer halo for energized nets */}
-              {!isGround && Math.abs(nodeVoltage) > 0.25 && (
+            <g key={wire.id}>
+              <g pointerEvents="none">
+                {/* Subtle outer halo for energized nets */}
+                {!isGround && Math.abs(nodeVoltage) > 0.25 && (
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke={color}
+                    strokeWidth="6.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    opacity="0.14"
+                  />
+                )}
                 <path
                   d={d}
                   fill="none"
                   stroke={color}
-                  strokeWidth="6.5"
+                  strokeWidth="2.5"
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  opacity="0.14"
+                />
+              </g>
+              {canProbe && (
+                <path
+                  d={d}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth="12"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  pointerEvents="stroke"
+                  className="cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectNode(wire.nodeId);
+                  }}
                 />
               )}
-              <path
-                d={d}
-                fill="none"
-                stroke={color}
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
             </g>
           );
         })}

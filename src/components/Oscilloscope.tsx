@@ -311,22 +311,22 @@ export function Oscilloscope({
   return (
     <section className="vb-bezel-panel rounded-lg flex flex-col min-w-0 h-full overflow-hidden select-none">
       {/* Header Bar */}
-      <div className="px-3 py-1.5 bg-[#1d242c] border-b border-black/50 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="px-2.5 py-1 bg-[#1d242c] border-b border-black/50 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <span className="panel-silkscreen text-[#CBD5E1] truncate">
-            Digital Storage Oscilloscope (DSO)
+            DSO Oscilloscope
           </span>
-          <span className="text-[9px] font-semibold font-mono-tabular text-emerald-300/85 px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/30 shrink-0">
-            TRIG AUTO
+          <span className="text-[8.5px] font-semibold font-mono-tabular text-emerald-300/85 px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/30 shrink-0">
+            AUTO
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {/* Channel Enable Toggles */}
           <button
             type="button"
             onClick={() => setShowCh1((p) => !p)}
-            className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold font-mono-tabular border cursor-pointer transition-colors ${
+            className={`px-1.5 py-0.5 rounded text-[9px] font-bold font-mono-tabular border cursor-pointer transition-colors ${
               showCh1
                 ? 'bg-yellow-500/15 text-yellow-300 border-yellow-400/50'
                 : 'bg-slate-800/70 text-[#64748B] border-slate-700'
@@ -337,7 +337,7 @@ export function Oscilloscope({
           <button
             type="button"
             onClick={() => setShowCh2((p) => !p)}
-            className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold font-mono-tabular border cursor-pointer transition-colors ${
+            className={`px-1.5 py-0.5 rounded text-[9px] font-bold font-mono-tabular border cursor-pointer transition-colors ${
               showCh2
                 ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/50'
                 : 'bg-slate-800/70 text-[#64748B] border-slate-700'
@@ -348,96 +348,95 @@ export function Oscilloscope({
 
           {/* Clipping Warning Badge */}
           <div
-            className={`px-2 py-0.5 rounded text-[9.5px] font-bold font-mono-tabular border flex items-center gap-1 transition-all ${
+            className={`px-1.5 py-0.5 rounded text-[9px] font-bold font-mono-tabular border flex items-center gap-1 transition-all ${
               metrics.isClipping
                 ? 'bg-red-950/90 text-red-200 border-red-500/70 shadow-[0_0_10px_rgba(239,68,68,0.4)] animate-pulse'
                 : 'bg-[#131920] text-[#64748B] border-slate-700/60'
             }`}
           >
-            <AlertTriangle size={10} />
+            <AlertTriangle size={9} />
             <span>{metrics.isClipping ? (metrics.clipReason ?? 'CLIPPING') : 'NO CLIP'}</span>
           </div>
         </div>
       </div>
 
-      {/* Scope Body: Left 60fps Canvas + Right Knobs & Auto-Metrics */}
-      <div className="flex-1 min-h-0 p-2 grid grid-cols-[minmax(220px,1.25fr)_minmax(240px,1fr)] gap-2.5">
+      {/* Scope Body: Wide 60fps Canvas + Compact Right Knobs & Auto-Metrics */}
+      <div className="flex-1 min-h-0 p-1.5 grid grid-cols-[minmax(240px,1fr)_212px] gap-2">
         {/* Recessed CRT Canvas Cavity */}
         <div
           ref={wrapperRef}
-          className="vb-scope-cavity rounded-md overflow-hidden relative w-full h-full min-h-[120px]"
+          className="vb-scope-cavity rounded-md overflow-hidden relative w-full h-full min-h-[84px]"
         >
           <canvas ref={canvasRef} className="block w-full h-full" />
         </div>
 
-        {/* Right Side: Rotary Controls + Bottom Auto-Calculated Metric Cards */}
-        <div className="flex flex-col justify-between min-h-0 gap-1.5">
-          {/* 3 Rotary Knobs */}
-          <div className="flex items-start justify-around gap-1 pt-0.5">
+        {/* Right Side: Compact Rotary Controls + Bottom Auto-Calculated Metric Cards */}
+        <div className="flex flex-col justify-between min-h-0 gap-1">
+          {/* 3 Compact Rotary Knobs */}
+          <div className="flex items-start justify-between gap-0.5 px-0.5">
             <RotaryKnob
-              label="Volts/Div"
+              label="V/Div"
               value={voltsPerDiv}
               min={VOLTS_PER_DIV_STEPS[0]}
               max={VOLTS_PER_DIV_STEPS[VOLTS_PER_DIV_STEPS.length - 1]}
               steps={VOLTS_PER_DIV_STEPS}
               defaultValue={2}
-              size="sm"
+              size="xs"
               accent="yellow"
               showValue
               formatValue={formatVoltsPerDiv}
               onChange={onChangeVoltsPerDiv}
             />
             <RotaryKnob
-              label="Time/Div"
+              label="T/Div"
               value={timePerDiv}
               min={TIME_PER_DIV_STEPS[0]}
               max={TIME_PER_DIV_STEPS[TIME_PER_DIV_STEPS.length - 1]}
               steps={TIME_PER_DIV_STEPS}
               defaultValue={0.005}
-              size="sm"
+              size="xs"
               accent="cyan"
               showValue
               formatValue={formatTimePerDiv}
               onChange={onChangeTimePerDiv}
             />
             <RotaryKnob
-              label="Position"
+              label="Pos"
               value={verticalPosition}
               min={-3}
               max={3}
               step={0.25}
               defaultValue={0}
-              size="sm"
+              size="xs"
               accent="neutral"
               showValue
               formatValue={(v) =>
-                v < 0 ? `−${Math.abs(v).toFixed(1)} d` : `+${v.toFixed(1)} d`
+                v < 0 ? `−${Math.abs(v).toFixed(1)}d` : `+${v.toFixed(1)}d`
               }
               onChange={onChangeVerticalPosition}
             />
           </div>
 
           {/* Bottom Metric Cards */}
-          <div className="grid grid-cols-2 gap-1.5 shrink-0">
+          <div className="grid grid-cols-2 gap-1 shrink-0">
             {/* CH1 Yellow Metric Card */}
-            <div className="rounded-md bg-[#161c22] border border-yellow-400/35 px-2 py-1.5 shadow-[inset_0_1px_0_rgba(250,204,21,0.12)]">
-              <div className="flex items-center justify-between text-[9.5px] font-semibold tracking-[0.04em] text-yellow-300 leading-none mb-1">
+            <div className="rounded bg-[#161c22] border border-yellow-400/35 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(250,204,21,0.12)] min-w-0">
+              <div className="flex items-center justify-between text-[8.5px] font-semibold tracking-[0.03em] text-yellow-300 leading-none mb-0.5">
                 <span className="truncate">CH1 · {ch1Label}</span>
               </div>
-              <div className="font-mono-tabular leading-tight flex items-baseline justify-between gap-1">
+              <div className="font-mono-tabular leading-tight flex items-baseline justify-between gap-0.5">
                 <span className="whitespace-nowrap">
-                  <strong className="text-[12px] font-bold text-[#F1F5F9]">
+                  <strong className="text-[11px] font-bold text-[#F1F5F9]">
                     {metrics.ch1Vpp.toFixed(1)}
                   </strong>
-                  <span className="text-[9px] font-medium text-[#94A3B8] ml-0.5">Vpp</span>
+                  <span className="text-[8px] font-medium text-[#94A3B8] ml-0.5">Vpp</span>
                 </span>
-                <span className="text-[#475569] text-[10px]">|</span>
                 <span className="whitespace-nowrap">
-                  <strong className="text-[11.5px] font-semibold text-yellow-200">
+                  <strong className="text-[10px] font-semibold text-yellow-200">
                     {ch1Freq.value}
                   </strong>
                   {ch1Freq.unit && (
-                    <span className="text-[9px] font-medium text-[#94A3B8] ml-0.5">
+                    <span className="text-[8px] font-medium text-[#94A3B8] ml-0.5">
                       {ch1Freq.unit}
                     </span>
                   )}
@@ -446,23 +445,22 @@ export function Oscilloscope({
             </div>
 
             {/* CH2 Cyan Metric Card */}
-            <div className="rounded-md bg-[#161c22] border border-cyan-400/35 px-2 py-1.5 shadow-[inset_0_1px_0_rgba(34,211,238,0.12)]">
-              <div className="flex items-center justify-between text-[9.5px] font-semibold tracking-[0.04em] text-cyan-300 leading-none mb-1">
+            <div className="rounded bg-[#161c22] border border-cyan-400/35 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(34,211,238,0.12)] min-w-0">
+              <div className="flex items-center justify-between text-[8.5px] font-semibold tracking-[0.03em] text-cyan-300 leading-none mb-0.5">
                 <span className="truncate">CH2 · {ch2Label}</span>
               </div>
-              <div className="font-mono-tabular leading-tight flex items-baseline justify-between gap-1">
+              <div className="font-mono-tabular leading-tight flex items-baseline justify-between gap-0.5">
                 <span className="whitespace-nowrap">
-                  <strong className="text-[12px] font-bold text-[#F1F5F9]">
+                  <strong className="text-[11px] font-bold text-[#F1F5F9]">
                     {formatSignedValue(metrics.ch2Vdc, 2)}
                   </strong>
-                  <span className="text-[9px] font-medium text-[#94A3B8] ml-0.5">Vdc</span>
+                  <span className="text-[8px] font-medium text-[#94A3B8] ml-0.5">V</span>
                 </span>
-                <span className="text-[#475569] text-[10px]">|</span>
                 <span className="whitespace-nowrap">
-                  <strong className="text-[11.5px] font-semibold text-cyan-200">
+                  <strong className="text-[10px] font-semibold text-cyan-200">
                     {metrics.ch2Ripple.toFixed(2)}
                   </strong>
-                  <span className="text-[9px] font-medium text-[#94A3B8] ml-0.5">Vpp</span>
+                  <span className="text-[8px] font-medium text-[#94A3B8] ml-0.5">Vpp</span>
                 </span>
               </div>
             </div>

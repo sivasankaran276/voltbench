@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 
 export type KnobAccent = 'green' | 'cyan' | 'yellow' | 'amber' | 'neutral';
-export type KnobSize = 'sm' | 'md' | 'lg';
+export type KnobSize = 'xs' | 'sm' | 'md' | 'lg';
 
 export interface RotaryKnobProps {
   label: string;
@@ -30,6 +30,7 @@ const MAX_ANGLE = 135;
 const TOTAL_SWEEP = MAX_ANGLE - MIN_ANGLE;
 
 const SIZE_CONFIG: Record<KnobSize, { svg: number; cap: number; tickOuter: number; tickInner: number }> = {
+  xs: { svg: 38, cap: 22, tickOuter: 17.5, tickInner: 14.5 },
   sm: { svg: 48, cap: 28, tickOuter: 22.5, tickInner: 19 },
   md: { svg: 56, cap: 34, tickOuter: 26, tickInner: 22 },
   lg: { svg: 66, cap: 42, tickOuter: 31, tickInner: 26.5 },
@@ -307,7 +308,11 @@ export function RotaryKnob({
 
   return (
     <div className="flex flex-col items-center select-none">
-      <span className="text-[9.5px] font-semibold uppercase tracking-[0.1em] text-[#94A3B8] leading-none mb-0.5 whitespace-nowrap">
+      <span
+        className={`${
+          size === 'xs' ? 'text-[8.5px] tracking-[0.08em]' : 'text-[9.5px] tracking-[0.1em]'
+        } font-semibold uppercase text-[#94A3B8] leading-none mb-0.5 whitespace-nowrap`}
+      >
         {label}
       </span>
 
@@ -421,7 +426,11 @@ export function RotaryKnob({
       )}
 
       {showValue && (
-        <span className="mt-0.5 text-[10px] font-mono-tabular font-medium text-[#CBD5E1] leading-none">
+        <span
+          className={`mt-0.5 ${
+            size === 'xs' ? 'text-[9px]' : 'text-[10px]'
+          } font-mono-tabular font-medium text-[#CBD5E1] leading-none`}
+        >
           {formatted}
         </span>
       )}

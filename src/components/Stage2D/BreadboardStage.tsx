@@ -334,63 +334,179 @@ const StaticBreadboardChassis = memo(function StaticBreadboardChassis() {
   );
 });
 
-/** Renders a realistic curved insulated breadboard jumper wire or bench lead. */
-function BreadboardWire({ wire }: { wire: BreadboardWireDef }) {
-  const palette = WIRE_PALETTE[wire.color];
-  const d = cubicToSvgPath(wire.segment);
-  const strokeW = wire.isBenchLead ? 5.6 : 3.6;
-  const shadowW = wire.isBenchLead ? 7.2 : 5.2;
+/**
+ * Anchors bench power/signal leads onto physical left-rail binding posts mounted
+ * inside the brushed aluminum breadboard plate margin so leads never float or arc
+ * outside the breadboard silhouette or viewport.
+ */
+function anchorBenchLeadWire(wire: BreadboardWireDef): BreadboardWireDef {
+  if (!wire.isBenchLead) return wire;
+
+  const postX = BB_PLATE.x + 17; // centered in the 34px left aluminum rail margin (112..146)
+  const target = wire.segment.p3;
+
+  // Top power rail lead (red or yellow -> top_pos)
+  if (target.y <= 115) {
+    const postPos = { x: postX, y: 86 };
+    return {
+      ...wire,
+      segment: {
+        p0: postPos,
+        p1: { x: postX + 20, y: 55 },
+        p2: { x: Math.max(postX + 46, target.x - 20), y: 55 },
+        p3: target,
+      },
+    };
+  }
+
+  // Bottom ground / negative rail lead (black -> bot_neg)
+  if (target.y >= 355) {
+    const postPos = { x: postX, y: 382 };
+    return {
+      ...wire,
+      segment: {
+        p0: postPos,
+        p1: { x: postX + 20, y: 413 },
+        p2: { x: Math.max(postX + 46, target.x - 20), y: 413 },
+        p3: target,
+      },
+    };
+  }
+
+  // Middle bench signal lead (e.g. Lab 05 Vin yellow lead)
+  const postY = Math.min(Math.max(target.y, 142), 326);
+  const postPos = { x: postX, y: postY };
+  return {
+    ...wire,
+    segment: {
+      p0: postPos,
+      p1: { x: postX + 46, y: postY - 24 },
+      p2: { x: Math.max(postX + 90, target.x - 40), y: target.y - 24 },
+      p3: target,
+    },
+  };
+}
+
+/** Hardware banana binding post mounted on the left aluminum rail of the breadboard plate. */
+function BenchBindingPost({ wire }: { wire: BreadboardWireDef }) {
+  const { x, y } = wire.segment.p0;
+  const isRed = wire.color === 'red';
+  const isYellow = wire.color === 'yellow';
+  const ringFill = isRed ? '#dc2626' : isYellow ? '#eab308' : '#1e293b';
+  const ringStroke = isRed ? '#fca5a5' : isYellow ? '#fef08a' : '#64748b';
+  const symbol = isRed ? '+' : isYellow ? 'IN' : '−';
+  const symbolColor = isRed ? '#b91c1c' : isYellow ? '#a16207' : '#334155';
+  const labelY = y < 120 ? y + 17 : y > 340 ? y - 16 : y + 17;
 
   return (
     <g pointerEvents="none">
-      {/* Cast shadow on breadboard */}
-      <path
-        d={d}
-        fill="none"
-        stroke="rgba(15, 23, 42, 0.34)"
-        strokeWidth={shadowW}
-        strokeLinecap="round"
-        transform="translate(1.8, 3.2)"
-      />
-      {/* Outer darker outline */}
-      <path
-        d={d}
-        fill="none"
-        stroke={palette.dark}
-        strokeWidth={strokeW + 1.1}
-        strokeLinecap="round"
-      />
-      {/* Main insulated wire jacket */}
-      <path d={d} fill="none" stroke={palette.base} strokeWidth={strokeW} strokeLinecap="round" />
-      {/* Cylindrical specular highlight */}
-      <path
-        d={d}
-        fill="none"
-        stroke={palette.highlight}
-        strokeWidth={wire.isBenchLead ? 1.4 : 1.0}
-        strokeLinecap="round"
-        opacity="0.65"
-        transform="translate(-0.5, -0.7)"
-      />
-      {/* Exposed tinned metal pins entering tie-points */}
-      {!wire.isBenchLead && (
+      {/* Cast shadow on aluminum plate */}
+      <circle cx={x + 1.2} cy={y + 2} r="9.5" fill="rgba(15, 23, 42, 0.45)" />
+      {/* Outer machined hex/washer bezel */}
+      <circle cx={x} cy={y} r="9" fill="#cbd5e1" stroke="#475569" strokeWidth="1" />
+      {/* Color-coded insulated knurled binding post ring */}
+      <circle cx={x} cy={y} r="6.8" fill={ringFill} stroke={ringStroke} strokeWidth="0.9" />
+      {/* Inner brass socket recess */}
+      <circle cx={x} cy={y} r="3.2" fill="#0f172a" stroke="#d4af37" strokeWidth="1" />
+      {/* Polarity silkscreen */}
+      <text
+        x={x}
+        y={labelY}
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontFamily={SVG_MONO_FONT}
+        fontSize={symbol.length > 1 ? '7.5' : '10'}
+        fontWeight="800"
+        fill={symbolColor}
+      >
+        {symbol}
+      </text>
+    </g>
+  );
+}
+
+/** Renders a realistic curved insulated breadboard jumper wire or bench lead. */
+function BreadboardWire({
+  wire,
+  onSelectNode,
+}: {
+  wire: BreadboardWireDef;
+  onSelectNode?: (nodeId: string) => void;
+}) {
+  const palette = WIRE_PALETTE[wire.color];
+  const d = cubicToSvgPath(wire.segment);
+  const strokeW = wire.isBenchLead ? 4.8 : 3.6;
+  const shadowW = wire.isBenchLead ? 6.4 : 5.2;
+
+  return (
+    <g>
+      <g pointerEvents="none">
+        {/* Cast shadow on breadboard */}
+        <path
+          d={d}
+          fill="none"
+          stroke="rgba(15, 23, 42, 0.34)"
+          strokeWidth={shadowW}
+          strokeLinecap="round"
+          transform="translate(1.8, 3.2)"
+        />
+        {/* Outer darker outline */}
+        <path
+          d={d}
+          fill="none"
+          stroke={palette.dark}
+          strokeWidth={strokeW + 1.1}
+          strokeLinecap="round"
+        />
+        {/* Main insulated wire jacket */}
+        <path d={d} fill="none" stroke={palette.base} strokeWidth={strokeW} strokeLinecap="round" />
+        {/* Cylindrical specular highlight */}
+        <path
+          d={d}
+          fill="none"
+          stroke={palette.highlight}
+          strokeWidth={wire.isBenchLead ? 1.3 : 1.0}
+          strokeLinecap="round"
+          opacity="0.65"
+          transform="translate(-0.5, -0.7)"
+        />
+        {/* Exposed tinned metal pins entering tie-points */}
+        {!wire.isBenchLead && (
+          <circle
+            cx={wire.segment.p0.x}
+            cy={wire.segment.p0.y}
+            r="2.4"
+            fill="#cbd5e1"
+            stroke="#475569"
+            strokeWidth="0.7"
+          />
+        )}
         <circle
-          cx={wire.segment.p0.x}
-          cy={wire.segment.p0.y}
+          cx={wire.segment.p3.x}
+          cy={wire.segment.p3.y}
           r="2.4"
           fill="#cbd5e1"
           stroke="#475569"
           strokeWidth="0.7"
         />
+      </g>
+
+      {/* Subtle clickable hit area so clicking a wire probes its electrical node */}
+      {onSelectNode && (
+        <path
+          d={d}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={11}
+          strokeLinecap="round"
+          pointerEvents="stroke"
+          className="cursor-pointer"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelectNode(wire.nodeId);
+          }}
+        />
       )}
-      <circle
-        cx={wire.segment.p3.x}
-        cy={wire.segment.p3.y}
-        r="2.4"
-        fill="#cbd5e1"
-        stroke="#475569"
-        strokeWidth="0.7"
-      />
     </g>
   );
 }
@@ -1954,11 +2070,24 @@ export function BreadboardStage({
   const layout = useMemo(() => getBreadboardLayout(presetId), [presetId]);
   const isHybrid = mode === 'hybrid';
 
+  const anchoredWires = useMemo(
+    () => layout.wires.map(anchorBenchLeadWire),
+    [layout.wires],
+  );
+  const benchLeadWires = useMemo(
+    () => anchoredWires.filter((w) => w.isBenchLead),
+    [anchoredWires],
+  );
+  const probeableNodeIds = useMemo(
+    () => new Set(layout.nodes.map((n) => n.nodeId)),
+    [layout.nodes],
+  );
+
   const flowGroupRef = useRef<SVGGElement>(null);
 
-  // Build 60fps current-flow tracks from breadboard wires + active components
+  // Build 60fps current-flow tracks from anchored breadboard wires + active components
   const flowTracks = useMemo<FlowTrack[]>(() => {
-    const wireTracks: FlowTrack[] = layout.wires
+    const wireTracks: FlowTrack[] = anchoredWires
       .filter((w) => w.currentSourceId)
       .map((w) => ({
         id: w.id,
@@ -1979,7 +2108,7 @@ export function BreadboardStage({
       }));
 
     return [...wireTracks, ...compTracks];
-  }, [layout]);
+  }, [anchoredWires, layout.components]);
 
   useCurrentFlowAnimation(
     flowGroupRef,
@@ -2130,10 +2259,21 @@ export function BreadboardStage({
       {/* Layer 1: Brushed Mounting Plate & White 60-Col Breadboard */}
       <StaticBreadboardChassis />
 
-      {/* Layer 2: Smooth Curved Insulated Jumper Wires & Bench Leads */}
+      {/* Layer 1.5: Left Breadboard Rail Binding Posts for Bench Leads */}
       <g>
-        {layout.wires.map((wire) => (
-          <BreadboardWire key={wire.id} wire={wire} />
+        {benchLeadWires.map((wire) => (
+          <BenchBindingPost key={`post-${wire.id}`} wire={wire} />
+        ))}
+      </g>
+
+      {/* Layer 2: Smooth Curved Insulated Jumper Wires & Anchored Bench Leads */}
+      <g>
+        {anchoredWires.map((wire) => (
+          <BreadboardWire
+            key={wire.id}
+            wire={wire}
+            onSelectNode={probeableNodeIds.has(wire.nodeId) ? onSelectNode : undefined}
+          />
         ))}
       </g>
 

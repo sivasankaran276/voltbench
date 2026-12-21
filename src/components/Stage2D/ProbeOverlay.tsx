@@ -1,4 +1,5 @@
 import { Crosshair, RotateCcw, X } from 'lucide-react';
+import type { CSSProperties } from 'react';
 import type { ScopeProbeDef } from '../../data/starterCircuits';
 import type { Point2D } from './breadboardGeometry';
 import { formatCurrent, formatPower, formatVoltage } from './utils';
@@ -47,21 +48,23 @@ export function ProbeOverlay({
       ? { value: telemetry.ripple.toFixed(2), unit: 'Vpp' }
       : { value: '—', unit: '' };
 
-  // Place card slightly right/below the probed tie-point, flipping left if near the right edge
-  const preferLeft = anchorNorm.x > 0.72;
-  const rawLeftPct = preferLeft
-    ? Math.max(2, anchorNorm.x * 100 - 24)
-    : Math.min(76, anchorNorm.x * 100 + 2.5);
-  const rawTopPct = Math.min(62, Math.max(11, anchorNorm.y * 100 + 3.5));
+  // Auto-anchor to the outer corner perimeter away from center circuit components.
+  // Pick bottom edge by default (leaving center unobstructed), flipping to top only if
+  // the probed node itself sits in the lower strip of the stage.
+  const anchorRight = anchorNorm.x >= 0.5;
+  const anchorTop = anchorNorm.y >= 0.62;
+
+  const positionStyle: CSSProperties = {
+    ...(anchorRight ? { right: '10px' } : { left: '10px' }),
+    ...(anchorTop ? { top: anchorRight ? '38px' : '10px' } : { bottom: '10px' }),
+  };
 
   return (
     <aside
       onClick={(e) => e.stopPropagation()}
-      style={{
-        left: `clamp(12px, ${rawLeftPct.toFixed(1)}%, calc(100% - 224px))`,
-        top: `clamp(48px, ${rawTopPct.toFixed(1)}%, calc(100% - 196px))`,
-      }}
-      className="absolute z-20 w-[212px] rounded-lg bg-[#141b24]/94 backdrop-blur-md border border-slate-400/25 shadow-[0_14px_34px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.14)] text-[#CBD5E1] select-none transition-[left,top] duration-150 ease-out"
+      style={positionStyle}
+      aria-label={`Probe readout for ${telemetry.label}`}
+      className="absolute z-20 w-[204px] rounded-lg bg-[#141b24]/94 backdrop-blur-md border border-slate-400/25 shadow-[0_14px_34px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.14)] text-[#CBD5E1] select-none"
     >
       {/* Header */}
       <div className="px-2.5 py-1.5 border-b border-slate-700/70 flex items-start justify-between gap-2">
@@ -70,14 +73,15 @@ export function ProbeOverlay({
             <Crosshair size={10} className="text-yellow-400 shrink-0" />
             <span>Probe Node</span>
           </div>
-          <div className="text-[13px] font-bold text-[#F1F5F9] font-mono-tabular truncate mt-0.5">
+          <div className="text-[12.5px] font-bold text-[#F1F5F9] font-mono-tabular truncate mt-0.5">
             {telemetry.label}
           </div>
         </div>
         <button
           type="button"
           onClick={onClose}
-          title="Dismiss probe card"
+          aria-label="Close probe readout"
+          title="Dismiss probe (Esc or click empty canvas)"
           className="p-0.5 rounded text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-slate-700/60 transition-colors cursor-pointer"
         >
           <X size={13} />
@@ -85,36 +89,36 @@ export function ProbeOverlay({
       </div>
 
       {/* Live Telemetry Metrics (Crisp 2-Column Monospace Grid) */}
-      <dl className="px-2.5 py-2 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1 font-mono-tabular">
-        <dt className="text-[10px] uppercase tracking-[0.08em] text-[#94A3B8]">Voltage</dt>
+      <dl className="px-2.5 py-1.5 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-0.5 font-mono-tabular">
+        <dt className="text-[9.5px] uppercase tracking-[0.08em] text-[#94A3B8]">Voltage</dt>
         <dd className="text-right">
-          <strong className="text-[12.5px] font-bold text-cyan-300">{vPart.value}</strong>
+          <strong className="text-[12px] font-bold text-cyan-300">{vPart.value}</strong>
           {vPart.unit && (
-            <span className="text-[9.5px] font-medium text-[#94A3B8] ml-0.5">{vPart.unit}</span>
+            <span className="text-[9px] font-medium text-[#94A3B8] ml-0.5">{vPart.unit}</span>
           )}
         </dd>
 
-        <dt className="text-[10px] uppercase tracking-[0.08em] text-[#94A3B8]">Current</dt>
+        <dt className="text-[9.5px] uppercase tracking-[0.08em] text-[#94A3B8]">Current</dt>
         <dd className="text-right">
-          <strong className="text-[12.5px] font-bold text-emerald-300">{iPart.value}</strong>
+          <strong className="text-[12px] font-bold text-emerald-300">{iPart.value}</strong>
           {iPart.unit && (
-            <span className="text-[9.5px] font-medium text-[#94A3B8] ml-0.5">{iPart.unit}</span>
+            <span className="text-[9px] font-medium text-[#94A3B8] ml-0.5">{iPart.unit}</span>
           )}
         </dd>
 
-        <dt className="text-[10px] uppercase tracking-[0.08em] text-[#94A3B8]">Power</dt>
+        <dt className="text-[9.5px] uppercase tracking-[0.08em] text-[#94A3B8]">Power</dt>
         <dd className="text-right">
-          <strong className="text-[12.5px] font-bold text-amber-300">{pPart.value}</strong>
+          <strong className="text-[12px] font-bold text-amber-300">{pPart.value}</strong>
           {pPart.unit && (
-            <span className="text-[9.5px] font-medium text-[#94A3B8] ml-0.5">{pPart.unit}</span>
+            <span className="text-[9px] font-medium text-[#94A3B8] ml-0.5">{pPart.unit}</span>
           )}
         </dd>
 
-        <dt className="text-[10px] uppercase tracking-[0.08em] text-[#94A3B8]">Ripple</dt>
+        <dt className="text-[9.5px] uppercase tracking-[0.08em] text-[#94A3B8]">Ripple</dt>
         <dd className="text-right">
-          <strong className="text-[12px] font-semibold text-[#F1F5F9]">{ripplePart.value}</strong>
+          <strong className="text-[11.5px] font-semibold text-[#F1F5F9]">{ripplePart.value}</strong>
           {ripplePart.unit && (
-            <span className="text-[9.5px] font-medium text-[#94A3B8] ml-0.5">
+            <span className="text-[9px] font-medium text-[#94A3B8] ml-0.5">
               {ripplePart.unit}
             </span>
           )}
@@ -149,6 +153,7 @@ export function ProbeOverlay({
           type="button"
           onClick={onResetProbes}
           title="Restore lab default CH1/CH2 probes"
+          aria-label="Restore lab default CH1 and CH2 probes"
           className="p-1 rounded bg-slate-800/80 text-[#94A3B8] border border-slate-700 hover:text-[#F1F5F9] hover:border-slate-500 transition-colors cursor-pointer"
         >
           <RotateCcw size={11} />

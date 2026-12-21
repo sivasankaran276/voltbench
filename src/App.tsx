@@ -1,3 +1,13 @@
+import {
+  Activity,
+  AlertOctagon,
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Columns2,
+  Sparkles,
+} from 'lucide-react';
 import { Suspense, lazy, useState } from 'react';
 import { EquipmentRack } from './components/EquipmentRack';
 import type { DrawerComponentItem } from './components/ComponentDrawer';
@@ -15,10 +25,43 @@ const LazyStage3D = lazy(() =>
   import('./components/Stage3D').then((mod) => ({ default: mod.Stage3D })),
 );
 
+type BottomDockMode = 'split' | 'scope' | 'assistant';
+
+const DOCK_TABS: readonly { id: BottomDockMode; label: string }[] = [
+  { id: 'split', label: 'Split' },
+  { id: 'scope', label: 'Scope' },
+  { id: 'assistant', label: 'Assistant' },
+];
+
+function formatDockFreq(hz: number): string {
+  if (!Number.isFinite(hz) || hz < 0.5) return 'DC';
+  if (hz >= 1000) return `${(hz / 1000).toFixed(2)} kHz`;
+  return `${hz.toFixed(1)} Hz`;
+}
+
+function formatSignedVolts(v: number): string {
+  if (!Number.isFinite(v)) return '0.00';
+  return v < 0 ? `−${Math.abs(v).toFixed(2)}` : v.toFixed(2);
+}
+
 export function App() {
   const sim = useSimulation();
   const [labManualOpen, setLabManualOpen] = useState(false);
   const [selectedDrawerItem, setSelectedDrawerItem] = useState<DrawerComponentItem | null>(null);
+  const [dockMode, setDockMode] = useState<BottomDockMode>('split');
+  const [dockMinimized, setDockMinimized] = useState(false);
+
+  const faults = sim.snapshot.result.faults;
+  const faultCount = faults.length;
+  const hasFaultErrors = faults.some((f) => f.severity === 'error');
+  const metrics = sim.snapshot.metrics;
+
+  const handleSelectDockTab = (mode: BottomDockMode) => {
+    setDockMode(mode);
+    if (dockMinimized) {
+      setDockMinimized(false);
+    }
+  };
 
   return (
     <div className="w-screen h-screen overflow-hidden flex flex-col vb-studio-bg text-[#CBD5E1]">
@@ -41,15 +84,17 @@ export function App() {
         onOpenLabManual={() => setLabManualOpen(true)}
       />
 
-      {/* Main Workbench Area: Left Equipment Rack + Right Column (Center Stage + Bottom Dock) */}
+      {/* Main Workbench Area: Left Tabbed/Collapsible Rack + Right Column (Center Stage + Bottom Dock) */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Zone 2: Left Equipment Rack (280px) */}
+        {/* Zone 2: Left Equipment Rack (256px expanded / 44px collapsed) */}
         <EquipmentRack
+          presetId={sim.activePreset.id}
           psu={sim.psu}
           psuMeasuredVoltage={sim.snapshot.psuMeasuredVoltage}
           psuMeasuredCurrent={sim.snapshot.psuMeasuredCurrent}
           psuInCurrentLimit={sim.snapshot.psuInCurrentLimit}
           psuActiveInLab={sim.activePreset.usesPsu}
+          funcGenActiveInLab={sim.activePreset.usesFuncGen}
           onChangePsu={sim.updatePsu}
           funcGen={sim.funcGen}
           onChangeFuncGen={sim.updateFuncGen}
@@ -58,7 +103,7 @@ export function App() {
           onSelectDrawerItem={setSelectedDrawerItem}
         />
 
-        {/* Right Side: Zone 3 (Center Stage) + Zone 4 (Bottom Instrumentation Dock) */}
+        {/* Right Side: Zone 3 (Center Stage) + Zone 4 (Collapsible & Switchable Bottom Dock) */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           {/* Interactive Fault Injection Quiz Banner (shown when Fault Injection is ON) */}
           <FaultQuizBanner
@@ -122,35 +167,167 @@ export function App() {
               onAssignProbe={sim.assignProbe}
               onResetProbes={sim.resetProbes}
               selectedDrawerItem={selectedDrawerItem}
+              onClearDrawerItem={() => setSelectedDrawerItem(null)}
             />
           )}
 
-          {/* Zone 4: Bottom Instrumentation Dock (220px) */}
-          <footer className="h-[220px] shrink-0 border-t border-black/70 bg-[#12171e]/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-2.5 flex gap-2.5 overflow-hidden">
-            {/* Left 60%: Digital Storage Oscilloscope */}
-            <div className="basis-[60%] min-w-0 h-full">
-              <Oscilloscope
-                dsoBufferRef={sim.dsoBufferRef}
-                metrics={sim.snapshot.metrics}
-                ch1Label={sim.ch1Probe.label}
-                ch2Label={sim.ch2Probe.label}
-                voltsPerDiv={sim.voltsPerDiv}
-                onChangeVoltsPerDiv={sim.setVoltsPerDiv}
-                timePerDiv={sim.timePerDiv}
-                onChangeTimePerDiv={sim.setTimePerDiv}
-                verticalPosition={sim.verticalPosition}
-                onChangeVerticalPosition={sim.setVerticalPosition}
-              />
+          {/* Zone 4: Collapsible & Switchable Bottom Instrumentation Dock */}
+          <footer
+            aria-label="Instrumentation Dock"
+            className={`shrink-0 border-t border-black/75 bg-[#12171e]/96 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] flex flex-col overflow-hidden transition-[height] duration-200 ease-out ${
+              dockMinimized ? 'h-8' : 'h-[196px]'
+            }`}
+          >
+            {/* Sleek 32px Dock Header Bar / Minimized Live Status Strip */}
+            <div className="h-8 shrink-0 px-2.5 bg-[#192028] border-b border-black/50 flex items-center justify-between gap-2 select-none">
+              {/* Left: Dock Mode Tabs (Split | Scope | Assistant) */}
+              <div
+                role="tablist"
+                aria-label="Bottom dock layout"
+                className="flex items-center bg-[#0f141a] p-0.5 rounded border border-slate-700/70"
+              >
+                {DOCK_TABS.map((tab) => {
+                  const active = !dockMinimized && dockMode === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => handleSelectDockTab(tab.id)}
+                      className={`px-2 py-0.5 rounded text-[10.5px] font-semibold flex items-center gap-1 transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#2b3540] text-cyan-200 border border-cyan-400/35'
+                          : 'text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent'
+                      }`}
+                    >
+                      {tab.id === 'split' && <Columns2 size={10} />}
+                      {tab.id === 'scope' && <Activity size={10} />}
+                      {tab.id === 'assistant' && <Sparkles size={10} />}
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Center: Live Single-Line Telemetry Summary (prominent when minimized, subtle when single-tabbed) */}
+              <div className="flex items-center gap-2 min-w-0 overflow-hidden font-mono-tabular text-[10.5px]">
+                {(dockMinimized || dockMode === 'assistant') && (
+                  <>
+                    <span className="inline-flex items-baseline gap-1 px-2 py-0.5 rounded bg-[#11171f] border border-yellow-400/30 whitespace-nowrap">
+                      <span className="text-[9px] font-bold text-yellow-300">CH1</span>
+                      <strong className="text-[#F1F5F9] font-semibold">
+                        {metrics.ch1Vpp.toFixed(1)}
+                      </strong>
+                      <span className="text-[9px] text-[#94A3B8]">Vpp</span>
+                      <span className="text-[#475569]">·</span>
+                      <span className="text-yellow-200/90 text-[10px]">
+                        {formatDockFreq(metrics.ch1Freq)}
+                      </span>
+                    </span>
+
+                    <span className="inline-flex items-baseline gap-1 px-2 py-0.5 rounded bg-[#11171f] border border-cyan-400/30 whitespace-nowrap">
+                      <span className="text-[9px] font-bold text-cyan-300">CH2</span>
+                      <strong className="text-[#F1F5F9] font-semibold">
+                        {formatSignedVolts(metrics.ch2Vdc)}
+                      </strong>
+                      <span className="text-[9px] text-[#94A3B8]">Vdc</span>
+                      <span className="text-[#475569]">·</span>
+                      <span className="text-cyan-200/90 text-[10px]">
+                        {metrics.ch2Ripple.toFixed(2)} Vpp
+                      </span>
+                    </span>
+                  </>
+                )}
+
+                {metrics.isClipping && (dockMinimized || dockMode === 'assistant') && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-950/85 border border-red-500/60 text-red-200 text-[9.5px] font-bold whitespace-nowrap animate-pulse">
+                    <AlertTriangle size={10} />
+                    <span>{metrics.clipReason ?? 'CLIPPING'}</span>
+                  </span>
+                )}
+
+                {(dockMinimized || dockMode === 'scope') && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[9.5px] font-bold whitespace-nowrap ${
+                      faultCount > 0
+                        ? hasFaultErrors
+                          ? 'bg-red-950/85 text-red-200 border-red-500/60'
+                          : 'bg-amber-950/85 text-amber-200 border-amber-500/60'
+                        : 'bg-emerald-950/60 text-emerald-300 border-emerald-500/35'
+                    }`}
+                  >
+                    {faultCount > 0 ? (
+                      hasFaultErrors ? (
+                        <AlertOctagon size={10} />
+                      ) : (
+                        <AlertTriangle size={10} />
+                      )
+                    ) : (
+                      <CheckCircle2 size={10} />
+                    )}
+                    <span>
+                      {faultCount > 0
+                        ? `${faultCount} ${faultCount === 1 ? 'Fault' : 'Faults'}`
+                        : '0 Faults'}
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              {/* Right: Minimize / Expand Toggle */}
+              <button
+                type="button"
+                onClick={() => setDockMinimized((prev) => !prev)}
+                aria-expanded={!dockMinimized}
+                aria-label={dockMinimized ? 'Expand bottom dock' : 'Minimize bottom dock'}
+                title={dockMinimized ? 'Expand instrumentation dock' : 'Minimize instrumentation dock'}
+                className="vb-btn h-6 px-2 rounded flex items-center gap-1 text-[10px] font-semibold text-[#CBD5E1] hover:text-[#F1F5F9] cursor-pointer shrink-0"
+              >
+                <span className="hidden sm:inline">{dockMinimized ? 'Expand' : 'Minimize'}</span>
+                {dockMinimized ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              </button>
             </div>
 
-            {/* Right 40%: Lab Assistant & Real-Time Explainer */}
-            <div className="basis-[40%] min-w-0 h-full">
-              <ExplainerPanel
-                explanation={sim.snapshot.result.explanation}
-                faults={sim.snapshot.result.faults}
-                converged={sim.snapshot.result.converged}
-              />
-            </div>
+            {/* Dock Body (164px when open) */}
+            {!dockMinimized && (
+              <div className="flex-1 min-h-0 p-1.5 flex gap-2 overflow-hidden">
+                {(dockMode === 'split' || dockMode === 'scope') && (
+                  <div
+                    className={`${
+                      dockMode === 'split' ? 'basis-[64%]' : 'flex-1'
+                    } min-w-0 h-full`}
+                  >
+                    <Oscilloscope
+                      dsoBufferRef={sim.dsoBufferRef}
+                      metrics={sim.snapshot.metrics}
+                      ch1Label={sim.ch1Probe.label}
+                      ch2Label={sim.ch2Probe.label}
+                      voltsPerDiv={sim.voltsPerDiv}
+                      onChangeVoltsPerDiv={sim.setVoltsPerDiv}
+                      timePerDiv={sim.timePerDiv}
+                      onChangeTimePerDiv={sim.setTimePerDiv}
+                      verticalPosition={sim.verticalPosition}
+                      onChangeVerticalPosition={sim.setVerticalPosition}
+                    />
+                  </div>
+                )}
+
+                {(dockMode === 'split' || dockMode === 'assistant') && (
+                  <div
+                    className={`${
+                      dockMode === 'split' ? 'basis-[36%]' : 'flex-1'
+                    } min-w-0 h-full`}
+                  >
+                    <ExplainerPanel
+                      explanation={sim.snapshot.result.explanation}
+                      faults={sim.snapshot.result.faults}
+                      converged={sim.snapshot.result.converged}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
           </footer>
         </div>
       </div>

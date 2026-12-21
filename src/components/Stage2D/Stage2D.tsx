@@ -1,5 +1,5 @@
-import { AlertTriangle, Sparkles, Zap } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { AlertTriangle, Sparkles, X, Zap } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import type { RefObject } from 'react';
 import type { LabPreset, ScopeProbeDef } from '../../data/starterCircuits';
 import type { Circuit, SimulationResult } from '../../engine';
@@ -33,6 +33,7 @@ export interface Stage2DProps {
   onAssignProbe: (channel: 'ch1' | 'ch2', probe: ScopeProbeDef) => void;
   onResetProbes: () => void;
   selectedDrawerItem: DrawerComponentItem | null;
+  onClearDrawerItem?: () => void;
 }
 
 export function Stage2D({
@@ -54,11 +55,12 @@ export function Stage2D({
   onAssignProbe,
   onResetProbes,
   selectedDrawerItem,
+  onClearDrawerItem,
 }: Stage2DProps) {
-  // Store probed node & selected component per preset (resets automatically on preset switch without useEffect!)
+  // Probe starts closed on load; opens only when user clicks a node or wire
   const [probedState, setProbedState] = useState<{ presetId: string; nodeId: string | null }>({
     presetId: preset.id,
-    nodeId: preset.ch2Probe.posNode,
+    nodeId: null,
   });
   const [selectedCompState, setSelectedCompState] = useState<{
     presetId: string;
@@ -70,9 +72,22 @@ export function Stage2D({
   const [flowMode, setFlowMode] = useState<CurrentFlowMode>('conventional');
 
   const probedNodeId =
-    probedState.presetId === preset.id ? probedState.nodeId : preset.ch2Probe.posNode;
+    probedState.presetId === preset.id ? probedState.nodeId : null;
   const selectedComponentId =
     selectedCompState.presetId === preset.id ? selectedCompState.componentId : null;
+
+  // Escape key dismisses active probe card or component quick-edit
+  useEffect(() => {
+    if (!probedNodeId && !selectedComponentId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setProbedState({ presetId: preset.id, nodeId: null });
+        setSelectedCompState({ presetId: preset.id, componentId: null });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [preset.id, probedNodeId, selectedComponentId]);
 
   const bbLayout = useMemo(() => getBreadboardLayout(preset.id), [preset.id]);
   const schLayout = useMemo(() => getSchematicLayout(preset.id), [preset.id]);
@@ -135,94 +150,103 @@ export function Stage2D({
       return;
     }
     setSelectedCompState({ presetId: preset.id, componentId });
+    setProbedState({ presetId: preset.id, nodeId: null });
   };
 
   const handleClearSelection = () => {
     setSelectedCompState({ presetId: preset.id, componentId: null });
+    setProbedState({ presetId: preset.id, nodeId: null });
   };
 
   const showFlowToggle = mode === 'hybrid' || mode === 'schematic';
-
   const isPickingDiagnosis = Boolean(faultQuiz?.active && faultQuiz.pickingMode);
+  const showTopLeftContext =
+    (faultInjection && !faultQuiz?.active) || Boolean(selectedDrawerItem);
 
   return (
     <main
-      className={`flex-1 min-w-0 min-h-0 relative vb-stage-grid overflow-hidden flex items-center justify-center p-2 sm:p-3 ${
+      onClick={handleClearSelection}
+      className={`flex-1 min-w-0 min-h-0 relative vb-stage-grid overflow-hidden flex items-center justify-center p-1.5 sm:p-2.5 ${
         isPickingDiagnosis ? 'cursor-crosshair ring-2 ring-inset ring-cyan-400/60' : ''
       }`}
     >
-      {/* Subtle Top-Left Live Status Overlay Pill */}
-      <div className="absolute top-2.5 left-3 z-20 flex items-center gap-2 pointer-events-none">
-        <div className="px-2.5 py-1 rounded-md bg-[#121820]/85 backdrop-blur-sm border border-slate-700/70 text-[10px] font-mono-tabular text-[#CBD5E1] flex items-center gap-2 shadow-md">
-          <span
-            className={`w-1.5 h-1.5 rounded-full ${
-              result.converged
-                ? 'bg-emerald-400 shadow-[0_0_6px_#34d399]'
-                : 'bg-red-400 shadow-[0_0_6px_#f87171]'
-            }`}
-          />
-          <span className="font-semibold text-[#F1F5F9] uppercase tracking-[0.1em]">
-            {mode === 'hybrid'
-              ? 'HYBRID X-RAY'
-              : mode === 'schematic'
-                ? 'SCHEMATIC'
-                : 'BREADBOARD'}
-          </span>
-          <span className="text-[#475569]">|</span>
-          <span className="text-[#94A3B8]">{preset.code}</span>
+      {/* Contextual Top-Left Badges Only (no redundant mode/preset sub-header) */}
+      {showTopLeftContext && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute top-2 left-2.5 z-20 flex items-center gap-1.5"
+        >
+          {faultInjection && !faultQuiz?.active && (
+            <div className="px-2 py-0.5 rounded-md bg-red-950/90 border border-red-500/60 text-[10px] font-bold font-mono-tabular text-red-200 flex items-center gap-1 shadow-md animate-pulse">
+              <AlertTriangle size={10} className="text-red-400" />
+              <span>FAULT INJECTED</span>
+            </div>
+          )}
+
+          {selectedDrawerItem && (
+            <div className="px-2 py-0.5 rounded-md bg-cyan-950/85 border border-cyan-400/40 text-[10px] text-cyan-200 flex items-center gap-1.5 shadow-md">
+              <Sparkles size={10} className="text-cyan-300 shrink-0" />
+              <span>
+                <strong className="font-semibold text-[#F1F5F9]">{selectedDrawerItem.name}</strong>{' '}
+                <span className="font-mono-tabular text-cyan-200/80">
+                  ({selectedDrawerItem.spec})
+                </span>
+              </span>
+              {onClearDrawerItem && (
+                <button
+                  type="button"
+                  onClick={onClearDrawerItem}
+                  aria-label="Clear selected part"
+                  className="ml-0.5 text-cyan-300/80 hover:text-white cursor-pointer"
+                >
+                  <X size={11} />
+                </button>
+              )}
+            </div>
+          )}
         </div>
+      )}
 
-        {faultInjection && !faultQuiz?.active && (
-          <div className="px-2 py-1 rounded-md bg-red-950/90 border border-red-500/60 text-[10px] font-bold font-mono-tabular text-red-200 flex items-center gap-1 shadow-md animate-pulse">
-            <AlertTriangle size={11} className="text-red-400" />
-            <span>FAULT INJECTED</span>
-          </div>
-        )}
-
-        {selectedDrawerItem && (
-          <div className="px-2.5 py-1 rounded-md bg-cyan-950/80 border border-cyan-400/40 text-[10px] text-cyan-200 flex items-center gap-1.5 shadow-md">
-            <Sparkles size={11} className="text-cyan-300" />
-            <span>
-              <strong className="font-semibold text-[#F1F5F9]">{selectedDrawerItem.name}</strong>{' '}
-              <span className="font-mono-tabular text-cyan-200/85">({selectedDrawerItem.spec})</span>
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Top-Right Subtle Conventional / Electron Flow Toggle Pill (Hybrid & Schematic) */}
+      {/* Tiny Subtle Top-Right Flow Toggle Corner Pill (Hybrid & Schematic only) */}
       {showFlowToggle && (
-        <div className="absolute top-2.5 right-3 z-20 flex items-center gap-1.5">
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute top-2 right-2.5 z-20"
+        >
           <div
-            className="flex items-center rounded-md bg-[#11171f]/90 backdrop-blur-sm border border-slate-700/80 p-0.5 shadow-md"
+            className="flex items-center rounded-full bg-[#11171f]/85 backdrop-blur-sm border border-slate-700/75 p-0.5 shadow-sm"
             role="group"
             aria-label="Current flow direction mode"
           >
-            <span className="px-1.5 text-[9.5px] font-mono-tabular text-[#94A3B8] flex items-center gap-1">
-              <Zap size={10} className={flowMode === 'conventional' ? 'text-yellow-400' : 'text-cyan-400'} />
-              Flow:
-            </span>
+            <Zap
+              size={10}
+              className={`ml-1.5 mr-1 shrink-0 ${
+                flowMode === 'conventional' ? 'text-yellow-400' : 'text-cyan-400'
+              }`}
+            />
             <button
               type="button"
               onClick={() => setFlowMode('conventional')}
-              className={`px-2 py-0.5 rounded text-[10px] font-semibold font-mono-tabular transition-all cursor-pointer ${
+              title="Conventional current flow (+)"
+              className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold font-mono-tabular transition-all cursor-pointer ${
                 flowMode === 'conventional'
-                  ? 'bg-yellow-500/20 text-yellow-200 border border-yellow-400/50'
+                  ? 'bg-yellow-500/20 text-yellow-200 border border-yellow-400/45'
                   : 'text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent'
               }`}
             >
-              Conventional (+)
+              Conv
             </button>
             <button
               type="button"
               onClick={() => setFlowMode('electron')}
-              className={`px-2 py-0.5 rounded text-[10px] font-semibold font-mono-tabular transition-all cursor-pointer ${
+              title="Electron flow (e⁻)"
+              className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold font-mono-tabular transition-all cursor-pointer ${
                 flowMode === 'electron'
-                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/50'
+                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/45'
                   : 'text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent'
               }`}
             >
-              Electron (e⁻)
+              e⁻
             </button>
           </div>
         </div>
@@ -267,7 +291,7 @@ export function Stage2D({
           />
         )}
 
-        {/* Floating Dark-Glass PROBE NODE Readout Card */}
+        {/* Dismissible Floating PROBE NODE Card (auto-anchored in outer corner away from center circuit) */}
         {probedTelemetry && activeNodeAnchorNorm && (
           <ProbeOverlay
             telemetry={probedTelemetry}
@@ -305,26 +329,20 @@ export function Stage2D({
         )}
       </div>
 
-      {/* Bottom-Left Subtle Interactive Hint & Schematic Voltage Legend */}
-      <div className="absolute bottom-2 left-3 z-10 flex items-center gap-3 pointer-events-none text-[10px] text-[#94A3B8]">
-        <span className="px-2 py-0.5 rounded bg-[#0f151d]/85 border border-slate-800/80">
-          Click any <strong className="font-semibold text-[#F1F5F9]">node</strong> to probe · Click any{' '}
-          <strong className="font-semibold text-[#F1F5F9]">component</strong> to tune live
-        </span>
-        {mode === 'schematic' && (
-          <span className="hidden md:flex items-center gap-2 px-2 py-0.5 rounded bg-[#0f151d]/85 border border-slate-800/80 font-mono-tabular">
-            <span className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-amber-500" /> +V
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-slate-400" /> 0 V
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-sky-400" /> −V
-            </span>
+      {/* Subtle Schematic Voltage Color Legend (Schematic mode only) */}
+      {mode === 'schematic' && (
+        <div className="absolute bottom-2 left-2.5 z-10 pointer-events-none flex items-center gap-2 px-2 py-0.5 rounded-full bg-[#0f151d]/80 border border-slate-800/80 text-[9.5px] text-[#94A3B8] font-mono-tabular">
+          <span className="flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500" /> +V
           </span>
-        )}
-      </div>
+          <span className="flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-slate-400" /> 0V
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-sky-400" /> −V
+          </span>
+        </div>
+      )}
     </main>
   );
 }

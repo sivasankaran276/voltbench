@@ -82,35 +82,35 @@ export function ExplainerPanel({
   return (
     <section className="vb-bezel-panel rounded-lg flex flex-col min-w-0 h-full overflow-hidden">
       {/* Header Bar */}
-      <div className="px-3 py-1.5 bg-[#1d242c] border-b border-black/50 flex items-center justify-between shrink-0">
+      <div className="px-2.5 py-1 bg-[#1d242c] border-b border-black/50 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
-          <Sparkles size={12} className="text-cyan-300 shrink-0" />
+          <Sparkles size={11} className="text-cyan-300 shrink-0" />
           <span className="panel-silkscreen text-[#CBD5E1] truncate">
-            Lab Assistant &amp; Real-Time Explainer
+            Lab Assistant &amp; Explainer
           </span>
         </div>
 
         {hasFaults ? (
           <span
-            className={`text-[9.5px] font-bold font-mono-tabular px-1.5 py-0.5 rounded border flex items-center gap-1 shrink-0 ${
+            className={`text-[9px] font-bold font-mono-tabular px-1.5 py-0.5 rounded border flex items-center gap-1 shrink-0 ${
               hasErrors
                 ? 'bg-red-950/90 text-red-200 border-red-500/60'
                 : 'bg-amber-950/90 text-amber-200 border-amber-500/60'
             }`}
           >
-            {hasErrors ? <AlertOctagon size={10} /> : <AlertTriangle size={10} />}
+            {hasErrors ? <AlertOctagon size={9} /> : <AlertTriangle size={9} />}
             {faults.length} {faults.length === 1 ? 'FAULT' : 'FAULTS'}
           </span>
         ) : (
-          <span className="text-[9.5px] font-bold font-mono-tabular px-1.5 py-0.5 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-500/35 flex items-center gap-1 shrink-0">
-            <CheckCircle2 size={10} />
+          <span className="text-[9px] font-bold font-mono-tabular px-1.5 py-0.5 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-500/35 flex items-center gap-1 shrink-0">
+            <CheckCircle2 size={9} />
             NOMINAL
           </span>
         )}
       </div>
 
       {/* Body: Active Fault Banners + Live Explainer Bullets */}
-      <div className="flex-1 min-h-0 overflow-y-auto vb-scroll p-2.5 space-y-2 bg-[#131920]/70">
+      <div className="flex-1 min-h-0 overflow-y-auto vb-scroll p-2 space-y-1.5 bg-[#131920]/70">
         {/* Active Faults from faultEngine.ts */}
         {hasFaults && (
           <div className="space-y-1.5">
