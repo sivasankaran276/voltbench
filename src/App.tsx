@@ -255,6 +255,7 @@ export function App() {
               onClearDrawerItem={() => setSelectedDrawerItem(null)}
               canUndo={sim.canUndoDiy}
               onLoadStarter={sim.loadDiyStarter}
+              onLoadSavedCircuit={sim.loadDiyState}
               onPlaceComponent={sim.placeDiyComponent}
               onStartMoveComponent={sim.startMoveDiyComponent}
               onMoveComponent={sim.moveDiyComponent}

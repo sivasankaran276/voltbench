@@ -1241,6 +1241,15 @@ export function useSimulation() {
     [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
   );
 
+  const loadDiyState = useCallback(
+    (nextState: DiyCircuitState) => {
+      pushDiyUndoSnapshot(diyStateRef.current);
+      const cloned = cloneDiyState(nextState);
+      syncDiyCircuitImmediate(cloned, 'rewarm');
+    },
+    [pushDiyUndoSnapshot, syncDiyCircuitImmediate],
+  );
+
   const placeDiyComponent = useCallback(
     (type: ComponentType, x: number, y: number): string => {
       const cur = diyStateRef.current;
@@ -1479,6 +1488,7 @@ export function useSimulation() {
     diyState,
     canUndoDiy,
     loadDiyStarter,
+    loadDiyState,
     placeDiyComponent,
     startMoveDiyComponent,
     moveDiyComponent,

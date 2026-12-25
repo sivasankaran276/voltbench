@@ -1,11 +1,17 @@
 import {
+  Bookmark,
   Cable,
+  Check,
+  ChevronDown,
   Copy,
   Eraser,
+  FolderOpen,
   RotateCw,
+  Save,
   Sparkles,
   Trash2,
   Undo2,
+  X,
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -34,6 +40,13 @@ import type {
 import type { ScopeProbeDef } from '../../data/starterCircuits';
 import type { Circuit, ComponentReadout, ComponentType, SimulationResult } from '../../engine';
 import type { ComponentOverride, ScopeMetrics } from '../../hooks/useSimulation';
+import {
+  deleteSavedCircuit,
+  duplicateSavedCircuit,
+  loadSavedCircuits,
+  saveCircuitEntry,
+} from '../../utils/savedCircuits';
+import type { SavedCircuitEntry } from '../../utils/savedCircuits';
 import type { DrawerComponentItem } from '../ComponentDrawer';
 import { polylineToSvgPath } from './breadboardGeometry';
 import type { Point2D } from './breadboardGeometry';
@@ -67,6 +80,7 @@ export interface DiyEditorStageProps {
   onClearDrawerItem: () => void;
   canUndo: boolean;
   onLoadStarter: (starterId: DiyStarterId) => void;
+  onLoadSavedCircuit: (state: DiyCircuitState) => void;
   onPlaceComponent: (type: ComponentType, x: number, y: number) => string;
   onStartMoveComponent: () => void;
   onMoveComponent: (id: string, x: number, y: number) => void;
@@ -753,6 +767,7 @@ export function DiyEditorStage({
   onClearDrawerItem,
   canUndo,
   onLoadStarter,
+  onLoadSavedCircuit,
   onPlaceComponent,
   onStartMoveComponent,
   onMoveComponent,
@@ -779,6 +794,101 @@ export function DiyEditorStage({
   const [selectedComponentId, setSelectedComponentId] = useState<string | null>(null);
   const [selectedWireId, setSelectedWireId] = useState<string | null>(null);
   const [flowMode, setFlowMode] = useState<CurrentFlowMode>('conventional');
+
+  // Local "My Circuits" Save Shelf state
+  const [savedCircuits, setSavedCircuits] = useState<SavedCircuitEntry[]>(() => loadSavedCircuits());
+  const [saveFormOpen, setSaveFormOpen] = useState(false);
+  const [saveNameInput, setSaveNameInput] = useState('');
+  const [saveFeedback, setSaveFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [shelfOpen, setShelfOpen] = useState(false);
+  const shelfContainerRef = useRef<HTMLDivElement>(null);
+  const saveInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!shelfOpen && !saveFormOpen) return;
+    const onPointerDownOutside = (ev: PointerEvent) => {
+      if (shelfContainerRef.current && !shelfContainerRef.current.contains(ev.target as Node)) {
+        setShelfOpen(false);
+        setSaveFormOpen(false);
+      }
+    };
+    const onKeyEsc = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setShelfOpen(false);
+        setSaveFormOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDownOutside);
+    window.addEventListener('keydown', onKeyEsc);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDownOutside);
+      window.removeEventListener('keydown', onKeyEsc);
+    };
+  }, [saveFormOpen, shelfOpen]);
+
+  const showBriefFeedback = useCallback((kind: 'ok' | 'error', text: string) => {
+    setSaveFeedback({ kind, text });
+    window.setTimeout(() => {
+      setSaveFeedback((prev) => (prev?.text === text ? null : prev));
+    }, 2400);
+  }, []);
+
+  const handleOpenSaveForm = useCallback(() => {
+    setShelfOpen(false);
+    setSaveNameInput((prev) => prev.trim() || `My Circuit ${savedCircuits.length + 1}`);
+    setSaveFormOpen(true);
+    window.requestAnimationFrame(() => {
+      saveInputRef.current?.focus();
+      saveInputRef.current?.select();
+    });
+  }, [savedCircuits.length]);
+
+  const handleConfirmSave = useCallback(() => {
+    const res = saveCircuitEntry(saveNameInput, diyState);
+    setSavedCircuits(res.entries);
+    if (res.ok && res.entry) {
+      setSaveFormOpen(false);
+      setSaveNameInput(res.entry.name);
+      showBriefFeedback('ok', `Saved "${res.entry.name}"`);
+    } else {
+      showBriefFeedback('error', res.error ?? 'Save failed');
+    }
+  }, [diyState, saveNameInput, showBriefFeedback]);
+
+  const handleLoadSaved = useCallback(
+    (entry: SavedCircuitEntry) => {
+      setWireStart(null);
+      setSelectedComponentId(null);
+      setSelectedWireId(null);
+      setShelfOpen(false);
+      setSaveNameInput(entry.name);
+      onLoadSavedCircuit(entry.state);
+      showBriefFeedback('ok', `Loaded "${entry.name}"`);
+    },
+    [onLoadSavedCircuit, showBriefFeedback],
+  );
+
+  const handleDuplicateSaved = useCallback(
+    (entry: SavedCircuitEntry) => {
+      const res = duplicateSavedCircuit(entry.id);
+      setSavedCircuits(res.entries);
+      if (res.ok && res.entry) {
+        showBriefFeedback('ok', `Duplicated as "${res.entry.name}"`);
+      } else {
+        showBriefFeedback('error', res.error ?? 'Duplicate failed');
+      }
+    },
+    [showBriefFeedback],
+  );
+
+  const handleDeleteSaved = useCallback(
+    (entry: SavedCircuitEntry) => {
+      const next = deleteSavedCircuit(entry.id);
+      setSavedCircuits(next);
+      showBriefFeedback('ok', `Deleted "${entry.name}"`);
+    },
+    [showBriefFeedback],
+  );
 
   const dragRef = useRef<{
     componentId: string;
@@ -1414,6 +1524,178 @@ export function DiyEditorStage({
               </button>
             );
           })}
+
+          <div className="h-3.5 w-px bg-slate-700/80 mx-0.5" />
+
+          {/* Local "My Circuits" Save & Shelf Controls */}
+          <div ref={shelfContainerRef} className="relative flex items-center gap-1.5">
+            {saveFormOpen ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleConfirmSave();
+                }}
+                className="flex items-center gap-1 bg-[#0d131a] border border-cyan-400/60 rounded-full pl-2.5 pr-1 py-0.5 shadow-[0_0_12px_rgba(34,211,238,0.18)]"
+              >
+                <input
+                  ref={saveInputRef}
+                  type="text"
+                  value={saveNameInput}
+                  onChange={(e) => setSaveNameInput(e.target.value)}
+                  placeholder="Circuit name..."
+                  maxLength={64}
+                  aria-label="Circuit name"
+                  className="w-32 sm:w-40 bg-transparent text-[10.5px] text-[#F1F5F9] placeholder:text-slate-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  title="Confirm save"
+                  className="px-2 py-0.5 rounded-full bg-cyan-500/25 text-cyan-200 hover:bg-cyan-500/35 border border-cyan-400/50 text-[9.5px] font-bold flex items-center gap-0.5 cursor-pointer"
+                >
+                  <Check size={10} />
+                  <span>Save</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSaveFormOpen(false)}
+                  aria-label="Cancel save"
+                  className="p-0.5 rounded-full text-[#94A3B8] hover:text-white cursor-pointer"
+                >
+                  <X size={11} />
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={handleOpenSaveForm}
+                title="Save current DIY circuit to local browser storage"
+                className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold border bg-[#1a222c] text-emerald-200 border-emerald-500/45 hover:border-emerald-400/75 hover:bg-emerald-950/50 flex items-center gap-1 transition-all cursor-pointer"
+              >
+                <Save size={10.5} className="text-emerald-300" />
+                <span>Save</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              aria-expanded={shelfOpen}
+              aria-haspopup="menu"
+              onClick={() => {
+                setSaveFormOpen(false);
+                setSavedCircuits(loadSavedCircuits());
+                setShelfOpen((prev) => !prev);
+              }}
+              className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold border flex items-center gap-1 transition-all cursor-pointer ${
+                shelfOpen
+                  ? 'bg-amber-500/20 text-amber-200 border-amber-400/65'
+                  : 'bg-[#1a222c] text-[#CBD5E1] border-slate-700/80 hover:border-slate-500 hover:text-white'
+              }`}
+            >
+              <Bookmark size={10.5} className="text-amber-300" />
+              <span>My Circuits ({savedCircuits.length})</span>
+              <ChevronDown size={10.5} className={`transition-transform ${shelfOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {saveFeedback && (
+              <span
+                role="status"
+                className={`px-2 py-0.5 rounded-full text-[9.5px] font-semibold font-mono-tabular border ${
+                  saveFeedback.kind === 'ok'
+                    ? 'bg-emerald-950/80 text-emerald-200 border-emerald-500/50'
+                    : 'bg-red-950/80 text-red-200 border-red-500/50'
+                }`}
+              >
+                {saveFeedback.text}
+              </span>
+            )}
+
+            {/* My Circuits Dropdown Popover */}
+            {shelfOpen && (
+              <div
+                role="menu"
+                aria-label="Saved DIY circuits"
+                className="absolute left-0 top-full mt-1.5 w-80 max-w-[88vw] rounded-lg bg-[#141c25]/98 backdrop-blur-md border border-slate-600/75 shadow-[0_16px_40px_rgba(0,0,0,0.7)] overflow-hidden z-40"
+              >
+                <div className="px-3 py-2 bg-[#1a232e] border-b border-slate-700/80 flex items-center justify-between gap-2">
+                  <span className="panel-silkscreen text-[#CBD5E1] flex items-center gap-1.5">
+                    <FolderOpen size={11} className="text-amber-300" />
+                    <span>Saved Local Circuits</span>
+                  </span>
+                  <span className="text-[9.5px] font-mono-tabular text-[#64748B]">
+                    localStorage
+                  </span>
+                </div>
+
+                {savedCircuits.length === 0 ? (
+                  <div className="p-4 text-center space-y-1.5">
+                    <p className="text-[11.5px] font-semibold text-[#CBD5E1]">
+                      No saved circuits yet
+                    </p>
+                    <p className="text-[10.5px] text-[#64748B] leading-snug">
+                      Build a custom circuit on the grid and click <strong className="text-emerald-300">Save</strong> to store it locally for offline access.
+                    </p>
+                  </div>
+                ) : (
+                  <ul className="max-h-64 overflow-y-auto vb-scroll divide-y divide-slate-800/80">
+                    {savedCircuits.map((entry) => {
+                      const updatedStr = new Date(entry.updatedAt).toLocaleDateString(undefined, {
+                        month: 'short',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      });
+                      return (
+                        <li
+                          key={entry.id}
+                          className="px-3 py-2 hover:bg-[#1c2633] transition-colors flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[11.5px] font-semibold text-[#F1F5F9] truncate">
+                              {entry.name}
+                            </div>
+                            <div className="text-[9.5px] font-mono-tabular text-[#94A3B8] flex items-center gap-1.5 mt-0.5">
+                              <span>{entry.componentCount} parts</span>
+                              <span className="text-slate-600">·</span>
+                              <span>{updatedStr}</span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleLoadSaved(entry)}
+                              title={`Load ${entry.name}`}
+                              className="px-2 py-1 rounded text-[10px] font-bold bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 hover:bg-cyan-500/30 cursor-pointer"
+                            >
+                              Load
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDuplicateSaved(entry)}
+                              title={`Duplicate ${entry.name}`}
+                              aria-label={`Duplicate ${entry.name}`}
+                              className="p-1 rounded bg-[#1a222c] text-[#CBD5E1] border border-slate-700/80 hover:text-white hover:border-slate-500 cursor-pointer"
+                            >
+                              <Copy size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSaved(entry)}
+                              title={`Delete ${entry.name}`}
+                              aria-label={`Delete ${entry.name}`}
+                              className="p-1 rounded bg-[#1a222c] text-red-300 border border-slate-700/80 hover:text-red-200 hover:border-red-500/60 cursor-pointer"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Live Sandbox Stats & Status Hint */}

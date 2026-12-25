@@ -1,5 +1,8 @@
 import {
+  Check,
   CheckCircle2,
+  Copy,
+  FileCode2,
   FileDown,
   FileSpreadsheet,
   ImageDown,
@@ -38,6 +41,7 @@ import type {
   StudentReportMeta,
 } from '../utils/labReportExport';
 import { generateLabObservationTable } from '../utils/labSweep';
+import { downloadSpiceNetlist, generateSpiceNetlist } from '../utils/spiceExport';
 
 export interface LabReportModalProps {
   open: boolean;
@@ -79,8 +83,9 @@ function LabReportModalContent({
   const [student, setStudent] = useState<StudentReportMeta>(() => loadStudentMeta());
   const [stageSvg, setStageSvg] = useState<CapturedStageSvg | null>(null);
   const [dsoPng, setDsoPng] = useState<CapturedDsoPng | null>(null);
-  const [busyAction, setBusyAction] = useState<'pdf' | 'csv' | 'png' | null>(null);
+  const [busyAction, setBusyAction] = useState<'pdf' | 'csv' | 'png' | 'cir' | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [copiedCir, setCopiedCir] = useState(false);
 
   const captureVisuals = useCallback(() => {
     setStageSvg(captureStageSvgSnapshot());
@@ -179,6 +184,44 @@ function LabReportModalContent({
       );
     } finally {
       setBusyAction(null);
+    }
+  };
+
+  const handleDownloadSpice = () => {
+    setBusyAction('cir');
+    try {
+      downloadSpiceNetlist(activeCircuit, {
+        title: preset.name,
+        presetCode: preset.code,
+        timePerDiv,
+        author: student.name,
+      });
+      setStatusNotice(
+        'SPICE netlist (.cir) downloaded — ready to open directly in LTspice, ngspice, or KiCad.',
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCopySpice = async () => {
+    const cir = generateSpiceNetlist(activeCircuit, {
+      title: preset.name,
+      presetCode: preset.code,
+      timePerDiv,
+      author: student.name,
+    });
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(cir);
+        setCopiedCir(true);
+        window.setTimeout(() => setCopiedCir(false), 1800);
+        setStatusNotice('SPICE .cir netlist copied to clipboard.');
+        return;
+      }
+      setStatusNotice('Clipboard access unavailable — use Download SPICE (.cir) instead.');
+    } catch {
+      setStatusNotice('Clipboard copy blocked — use Download SPICE (.cir) instead.');
     }
   };
 
@@ -439,13 +482,38 @@ function LabReportModalContent({
           )}
         </div>
 
-        {/* Footer with 3 Crisp Action Buttons */}
+        {/* Footer with Crisp Action Buttons (SPICE .cir + CSV + PNG + PDF) */}
         <div className="px-4 py-3 bg-[#192028] border-t border-black/60 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-          <span className="text-[10.5px] text-[#94A3B8] hidden md:inline">
-            100% client-side export · Live simulation continues uninterrupted
+          <span className="text-[10.5px] text-[#94A3B8] hidden lg:inline">
+            100% client-side export · LTspice / KiCad compatible
           </span>
 
           <div className="flex flex-wrap items-center gap-2 ml-auto">
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handleCopySpice()}
+              title="Copy SPICE .cir netlist to clipboard"
+              className="vb-btn px-2.5 py-1.5 rounded-md text-[11.5px] font-semibold text-[#CBD5E1] hover:text-purple-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {copiedCir ? (
+                <Check size={13} className="text-emerald-400" />
+              ) : (
+                <Copy size={13} className="text-purple-300" />
+              )}
+              <span>{copiedCir ? 'Copied .cir' : 'Copy .cir'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={handleDownloadSpice}
+              className="vb-btn px-3 py-1.5 rounded-md text-[12px] font-semibold text-[#F1F5F9] hover:text-purple-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <FileCode2 size={14} className="text-purple-300" />
+              <span>Download SPICE (.cir)</span>
+            </button>
+
             <button
               type="button"
               disabled={busyAction !== null}

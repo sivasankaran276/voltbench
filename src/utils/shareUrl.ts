@@ -189,7 +189,7 @@ function sanitizeProbeDef(raw: unknown): ScopeProbeDef | undefined {
   return out;
 }
 
-function sanitizeDiyCircuit(raw: unknown): DiyCircuitState | undefined {
+export function sanitizeDiyCircuit(raw: unknown): DiyCircuitState | undefined {
   if (!isRecord(raw)) return undefined;
   if (!Array.isArray(raw.components) || !Array.isArray(raw.wires)) return undefined;
 
