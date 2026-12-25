@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createInitialState,
+  runAcBodeSweep,
   stepTransient,
 } from '../engine';
 import type {
+  AcBodeResult,
   AcWaveform,
   Circuit,
   ComponentType,
   SimulationResult,
   SimulationState,
 } from '../engine';
+import {
+  DEFAULT_BODE_SPAN_ID,
+  getBodeSpanById,
+} from '../utils/bodeRenderer';
+import type { BodeSpanId } from '../utils/bodeRenderer';
 import {
   DIY_PRESET_ID,
   DIY_SANDBOX_PRESET,
@@ -58,6 +65,80 @@ import type { ComponentOverride, ViewMode } from '../utils/shareUrl';
 
 export type { ComponentOverride, ViewMode };
 export type { FaultQuizState, FaultScenario };
+export type ScopeMode = 'time' | 'xy' | 'fft' | 'bode';
+
+function buildBodeCircuitSignature(
+  circuit: Circuit,
+  ch1Probe: ScopeProbeDef,
+  ch2Probe: ScopeProbeDef,
+  spanId: BodeSpanId,
+): string {
+  const parts: string[] = [
+    circuit.id ?? '',
+    spanId,
+    ch1Probe.posNode,
+    ch1Probe.negNode ?? '',
+    ch2Probe.posNode,
+    ch2Probe.negNode ?? '',
+  ];
+
+  for (const wire of circuit.wires ?? []) {
+    parts.push(`w:${wire.from}>${wire.to}`);
+  }
+
+  for (const c of circuit.components) {
+    switch (c.type) {
+      case 'ground':
+        parts.push(`g:${c.id}:${c.terminals.gnd}`);
+        break;
+      case 'dc_source':
+        parts.push(`dc:${c.id}:${c.terminals.pos}:${c.terminals.neg}:${c.enabled !== false ? 1 : 0}:${c.voltage}`);
+        break;
+      case 'ac_source':
+        // Ignore transient frequency/waveform/amplitude so tuning FuncGen Hz does not rerun AC Bode sweeps
+        parts.push(`ac:${c.id}:${c.terminals.pos}:${c.terminals.neg}:${c.enabled !== false ? 1 : 0}:${c.dcOffset ?? 0}`);
+        break;
+      case 'resistor':
+        parts.push(`r:${c.id}:${c.terminals.a}:${c.terminals.b}:${c.resistance}`);
+        break;
+      case 'potentiometer':
+        parts.push(`pot:${c.id}:${c.terminals.a}:${c.terminals.wiper}:${c.terminals.b}:${c.resistance}:${c.position}`);
+        break;
+      case 'capacitor':
+        parts.push(`c:${c.id}:${c.terminals.a}:${c.terminals.b}:${c.capacitance}`);
+        break;
+      case 'inductor':
+        parts.push(`l:${c.id}:${c.terminals.a}:${c.terminals.b}:${c.inductance}`);
+        break;
+      case 'diode':
+        parts.push(`d:${c.id}:${c.terminals.anode}:${c.terminals.cathode}:${c.vf ?? ''}:${c.ron ?? ''}:${c.roff ?? ''}`);
+        break;
+      case 'zener':
+        parts.push(`z:${c.id}:${c.terminals.anode}:${c.terminals.cathode}:${c.vf ?? ''}:${c.vz ?? ''}:${c.ron ?? ''}:${c.rz ?? ''}:${c.roff ?? ''}`);
+        break;
+      case 'led':
+        parts.push(`led:${c.id}:${c.terminals.anode}:${c.terminals.cathode}:${c.vf ?? ''}:${c.ron ?? ''}:${c.roff ?? ''}`);
+        break;
+      case 'switch':
+        parts.push(`sw:${c.id}:${c.terminals.a}:${c.terminals.b}:${c.closed ? 1 : 0}`);
+        break;
+      case 'opamp':
+        parts.push(`op:${c.id}:${c.terminals.nonInverting}:${c.terminals.inverting}:${c.terminals.out}:${c.openLoopGain ?? ''}:${c.vSatPos ?? ''}:${c.vSatNeg ?? ''}`);
+        break;
+      case 'transformer':
+        parts.push(`tr:${c.id}:${c.terminals.p1}:${c.terminals.p2}:${c.terminals.s1}:${c.terminals.s2}:${c.turnsRatio}`);
+        break;
+      case 'relay':
+        parts.push(`rl:${c.id}:${c.terminals.coilA}:${c.terminals.coilB}:${c.terminals.common}:${c.terminals.nc}:${c.terminals.no}:${c.coilResistance ?? ''}:${c.pullInCurrent ?? ''}:${c.dropOutCurrent ?? ''}`);
+        break;
+      case 'dc_motor':
+        parts.push(`m:${c.id}:${c.terminals.pos}:${c.terminals.neg}:${c.ra ?? ''}:${c.la ?? ''}:${c.ke ?? ''}:${c.kt ?? ''}:${c.inertia ?? ''}:${c.damping ?? ''}:${c.loadTorque ?? ''}`);
+        break;
+    }
+  }
+
+  return parts.join('|');
+}
 
 export const DSO_BUFFER_CAPACITY = 2048;
 
@@ -560,6 +641,9 @@ export function useSimulation() {
   const [voltsPerDiv, setVoltsPerDiv] = useState<number>(initialPreset.defaultVoltsPerDiv);
   const [timePerDiv, setTimePerDiv] = useState<number>(initialPreset.defaultTimePerDiv);
   const [verticalPosition, setVerticalPosition] = useState<number>(0);
+  const [scopeMode, setScopeMode] = useState<ScopeMode>('time');
+  const [bodeSpanId, setBodeSpanId] = useState<BodeSpanId>(DEFAULT_BODE_SPAN_ID);
+  const [bodeResult, setBodeResult] = useState<AcBodeResult | null>(null);
 
   const [componentOverrides, setComponentOverrides] =
     useState<Record<string, ComponentOverride>>(initialOverrides);
@@ -652,8 +736,56 @@ export function useSimulation() {
   const dsoBufferRef = useRef<DsoRingBuffer>(initialWarmup.buffer);
   const latestResultRef = useRef<SimulationResult | null>(initialWarmup.lastResult);
   const lastUiPushRef = useRef<number>(0);
+  const bodePrevTriggerRef = useRef<{ mode: ScopeMode; spanId: BodeSpanId; presetId: string }>({
+    mode: 'time',
+    spanId: DEFAULT_BODE_SPAN_ID,
+    presetId: initialPreset.id,
+  });
 
   const [snapshot, setSnapshot] = useState<SimulationSnapshot>(initialWarmup.snapshot);
+
+  const bodeSignature = useMemo(
+    () => buildBodeCircuitSignature(activeCircuit, ch1Probe, ch2Probe, bodeSpanId),
+    [activeCircuit, bodeSpanId, ch1Probe, ch2Probe],
+  );
+
+  // Run AC Small-Signal Bode sweeps strictly outside the 60fps transient MNA loop.
+  useEffect(() => {
+    if (scopeMode !== 'bode') {
+      bodePrevTriggerRef.current = {
+        mode: scopeMode,
+        spanId: bodeSpanId,
+        presetId,
+      };
+      return;
+    }
+
+    const prev = bodePrevTriggerRef.current;
+    const isDiscreteSwitch =
+      prev.mode !== 'bode' || prev.spanId !== bodeSpanId || prev.presetId !== presetId;
+    bodePrevTriggerRef.current = {
+      mode: scopeMode,
+      spanId: bodeSpanId,
+      presetId,
+    };
+
+    const delayMs = isDiscreteSwitch ? 0 : 50;
+    const timer = window.setTimeout(() => {
+      const span = getBodeSpanById(bodeSpanId);
+      const nextBode = runAcBodeSweep(circuitRef.current, {
+        startHz: span.startHz,
+        stopHz: span.stopHz,
+        pointsPerDecade: 40,
+        inputNode: ch1ProbeRef.current.posNode,
+        inputNegNode: ch1ProbeRef.current.negNode,
+        outputNode: ch2ProbeRef.current.posNode,
+        outputNegNode: ch2ProbeRef.current.negNode,
+      });
+      setBodeResult(nextBode);
+    }, delayMs);
+
+    return () => window.clearTimeout(timer);
+  }, [bodeSignature, bodeSpanId, presetId, scopeMode]);
 
   useEffect(() => {
     circuitRef.current = activeCircuit;
@@ -1538,6 +1670,11 @@ export function useSimulation() {
     setTimePerDiv,
     verticalPosition,
     setVerticalPosition,
+    scopeMode,
+    setScopeMode,
+    bodeSpanId,
+    setBodeSpanId,
+    bodeResult: scopeMode === 'bode' ? bodeResult : null,
     dsoBufferRef,
     latestResultRef,
     snapshot,

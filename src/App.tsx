@@ -141,6 +141,8 @@ export function App() {
           ch1Label={sim.ch1Probe.label}
           ch2Label={sim.ch2Probe.label}
           metrics={sim.snapshot.metrics}
+          scopeMode={sim.scopeMode}
+          bodeResult={sim.bodeResult}
         />
       </>
     );
@@ -425,12 +427,19 @@ export function App() {
                       metrics={sim.snapshot.metrics}
                       ch1Label={sim.ch1Probe.label}
                       ch2Label={sim.ch2Probe.label}
+                      ch1Probe={sim.ch1Probe}
+                      ch2Probe={sim.ch2Probe}
                       voltsPerDiv={sim.voltsPerDiv}
                       onChangeVoltsPerDiv={sim.setVoltsPerDiv}
                       timePerDiv={sim.timePerDiv}
                       onChangeTimePerDiv={sim.setTimePerDiv}
                       verticalPosition={sim.verticalPosition}
                       onChangeVerticalPosition={sim.setVerticalPosition}
+                      scopeMode={sim.scopeMode}
+                      onChangeScopeMode={sim.setScopeMode}
+                      bodeSpanId={sim.bodeSpanId}
+                      onChangeBodeSpanId={sim.setBodeSpanId}
+                      bodeResult={sim.bodeResult}
                     />
                   </div>
                 )}
@@ -476,6 +485,8 @@ export function App() {
         ch1Label={sim.ch1Probe.label}
         ch2Label={sim.ch2Probe.label}
         metrics={sim.snapshot.metrics}
+        scopeMode={sim.scopeMode}
+        bodeResult={sim.bodeResult}
       />
     </div>
   );

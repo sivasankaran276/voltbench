@@ -21,10 +21,12 @@ import type {
   LabPreset,
 } from '../data/starterCircuits';
 import type { Circuit } from '../engine';
+import type { AcBodeResult } from '../engine/acSolver';
 import type {
   ComponentOverride,
   DsoRingBuffer,
   ScopeMetrics,
+  ScopeMode,
 } from '../hooks/useSimulation';
 import {
   captureDsoCanvasSnapshot,
@@ -58,6 +60,8 @@ export interface LabReportModalProps {
   ch1Label: string;
   ch2Label: string;
   metrics: ScopeMetrics;
+  scopeMode?: ScopeMode;
+  bodeResult?: AcBodeResult | null;
 }
 
 export function LabReportModal(props: LabReportModalProps) {
@@ -79,6 +83,8 @@ function LabReportModalContent({
   ch1Label,
   ch2Label,
   metrics,
+  scopeMode = 'time',
+  bodeResult = null,
 }: LabReportModalProps) {
   const [student, setStudent] = useState<StudentReportMeta>(() => loadStudentMeta());
   const [stageSvg, setStageSvg] = useState<CapturedStageSvg | null>(null);
@@ -95,9 +101,11 @@ function LabReportModalContent({
         voltsPerDiv,
         timePerDiv,
         verticalPosition,
+        scopeMode,
+        bodeResult,
       }),
     );
-  }, [dsoBufferRef, timePerDiv, verticalPosition, voltsPerDiv]);
+  }, [bodeResult, dsoBufferRef, scopeMode, timePerDiv, verticalPosition, voltsPerDiv]);
 
   useEffect(() => {
     const rafId = window.requestAnimationFrame(() => {
@@ -146,6 +154,7 @@ function LabReportModalContent({
         ch1Label,
         ch2Label,
         metrics,
+        bodeResult,
       });
       setStatusNotice(
         ok
@@ -178,6 +187,7 @@ function LabReportModalContent({
         ch1Label,
         ch2Label,
         metrics,
+        bodeResult,
       });
       setStatusNotice(
         ok ? 'Dark-studio Circuit + DSO Snapshot PNG saved.' : 'Snapshot PNG export failed.',
@@ -345,7 +355,17 @@ function LabReportModalContent({
                   }`}
                 >
                   <CheckCircle2 size={10} />
-                  <span>{dsoPng ? 'Live DSO Trace Ready' : 'DSO Unavailable'}</span>
+                  <span>
+                    {dsoPng
+                      ? dsoPng.mode === 'bode'
+                        ? 'Live Bode Plot Ready'
+                        : dsoPng.mode === 'fft'
+                          ? 'Live FFT Plot Ready'
+                          : dsoPng.mode === 'xy'
+                            ? 'Live XY Plot Ready'
+                            : 'Live DSO Trace Ready'
+                      : 'DSO Unavailable'}
+                  </span>
                 </span>
               </div>
 
@@ -381,7 +401,13 @@ function LabReportModalContent({
 
               <div className="rounded-md bg-[#0a1017] border border-slate-700/70 p-2 flex flex-col gap-1.5">
                 <span className="text-[9.5px] font-mono-tabular uppercase tracking-[0.08em] text-[#94A3B8]">
-                  DSO Waveform Thumbnail ({ch1Label} · {ch2Label})
+                  {dsoPng?.mode === 'bode'
+                    ? 'Bode Frequency Response'
+                    : dsoPng?.mode === 'fft'
+                      ? 'FFT Spectrum Thumbnail'
+                      : dsoPng?.mode === 'xy'
+                        ? 'XY Lissajous Thumbnail'
+                        : `DSO Waveform Thumbnail (${ch1Label} · ${ch2Label})`}
                 </span>
                 <div className="h-24 flex items-center justify-center overflow-hidden rounded bg-[#071115]">
                   {dsoPng ? (

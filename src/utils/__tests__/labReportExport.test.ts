@@ -5,6 +5,7 @@ import {
   getDiyStarterState,
 } from '../../data/diyCircuits';
 import { STARTER_LAB_PRESETS, getPresetById } from '../../data/starterCircuits';
+import { runAcBodeSweep } from '../../engine/acSolver';
 import type { ScopeMetrics } from '../../hooks/useSimulation';
 import {
   buildPrintableReportHtml,
@@ -353,5 +354,51 @@ describe('CSV & Printable Report Exporters (labReportExport.ts)', () => {
     expect(html).toContain('Viva Notes &amp; Conclusion');
     // Exactly 3 ruled note lines
     expect(html.match(/class="note-line"/g)?.length).toBe(3);
+  });
+
+  it('builds printable report HTML with Bode plot header and -3 dB metadata when scopeMode is bode', () => {
+    const preset = getPresetById('lab02-rc-lowpass');
+    const circuit = preset.buildCircuit(preset.defaultPsu, preset.defaultFuncGen, false);
+    const bode = runAcBodeSweep(circuit, {
+      startHz: 10,
+      stopHz: 100000,
+      pointsPerDecade: 40,
+      inputNode: preset.ch1Probe.posNode,
+      outputNode: preset.ch2Probe.posNode,
+    });
+    const table = generateLabObservationTable({ preset });
+    const mockMetrics: ScopeMetrics = {
+      ch1Vpp: 10,
+      ch1Vdc: 0,
+      ch1Freq: 160,
+      ch2Vpp: 7.05,
+      ch2Vdc: 0,
+      ch2Ripple: 7.05,
+      isClipping: false,
+      clipReason: null,
+    };
+
+    const html = buildPrintableReportHtml({
+      preset,
+      table,
+      student: { name: 'Rohan', rollNo: '24EC01', batchDept: 'ECE' },
+      stageSvg: null,
+      dsoPng: {
+        dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        width: 800,
+        height: 280,
+        mode: 'bode',
+      },
+      ch1Label: preset.ch1Probe.label,
+      ch2Label: preset.ch2Probe.label,
+      metrics: mockMetrics,
+      bodeResult: bode,
+      generatedAt: new Date('2026-12-25T10:00:00Z'),
+    });
+
+    expect(html).toContain('Live Bode Frequency Response');
+    expect(html).toContain('Mag / Phase');
+    expect(html).toContain('H(f) = CH2 / CH1');
+    expect(html).toContain('fc (−3 dB):');
   });
 });

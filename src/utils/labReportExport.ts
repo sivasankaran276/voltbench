@@ -1,5 +1,11 @@
 import type { LabPreset } from '../data/starterCircuits';
-import type { DsoRingBuffer, ScopeMetrics } from '../hooks/useSimulation';
+import type { AcBodeResult } from '../engine/acSolver';
+import type { DsoRingBuffer, ScopeMetrics, ScopeMode } from '../hooks/useSimulation';
+import {
+  formatBodeFreq,
+  formatSignedBodeNumber,
+  renderBodePlotToCanvas,
+} from './bodeRenderer';
 import type { LabObservationTable } from './labSweep';
 
 export interface StudentReportMeta {
@@ -19,6 +25,7 @@ export interface CapturedDsoPng {
   dataUrl: string;
   width: number;
   height: number;
+  mode?: ScopeMode;
 }
 
 export interface PrintableLabReportOptions {
@@ -30,6 +37,7 @@ export interface PrintableLabReportOptions {
   ch1Label: string;
   ch2Label: string;
   metrics: ScopeMetrics;
+  bodeResult?: AcBodeResult | null;
   generatedAt?: Date;
 }
 
@@ -41,6 +49,7 @@ export interface LabSnapshotPngOptions {
   ch1Label: string;
   ch2Label: string;
   metrics: ScopeMetrics;
+  bodeResult?: AcBodeResult | null;
   subtitle?: string;
   generatedAt?: Date;
 }
@@ -291,26 +300,90 @@ export function renderDsoBufferToPng(
   ctx.textBaseline = 'middle';
   ctx.fillText(`${vLabel}/div · ${tLabel}/div`, 18, 19);
 
-  return { dataUrl: canvas.toDataURL('image/png'), width, height };
+  return { dataUrl: canvas.toDataURL('image/png'), width, height, mode: 'time' };
 }
 
 /**
- * Captures the live DSO Oscilloscope canvas, falling back to an offscreen render from `dsoBuffer`.
+ * Renders a crisp high-resolution Bode magnitude & phase plot offscreen
+ * (used when the oscilloscope dock is minimized or assistant-only in Bode mode).
+ */
+export function renderBodeResultToPng(
+  bodeResult: AcBodeResult | null,
+  transferLabel = 'H(f) = CH2 / CH1',
+  width = 800,
+  height = 280,
+): CapturedDsoPng | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  renderBodePlotToCanvas(ctx, width, height, bodeResult, {
+    transferLabel,
+    cursorFrequencyHz: null,
+  });
+
+  return { dataUrl: canvas.toDataURL('image/png'), width, height, mode: 'bode' };
+}
+
+function getDsoModeLabel(mode?: ScopeMode): { cardHeader: string; pngHeader: string; shortTag: string } {
+  switch (mode) {
+    case 'bode':
+      return {
+        cardHeader: 'Live Bode Frequency Response',
+        pngHeader: 'LIVE BODE FREQUENCY RESPONSE',
+        shortTag: 'Mag / Phase',
+      };
+    case 'fft':
+      return {
+        cardHeader: 'Live FFT Spectrum Capture',
+        pngHeader: 'LIVE FFT SPECTRUM CAPTURE',
+        shortTag: 'FFT',
+      };
+    case 'xy':
+      return {
+        cardHeader: 'Live XY Lissajous Capture',
+        pngHeader: 'LIVE XY LISSAJOUS CAPTURE',
+        shortTag: 'CH1 vs CH2',
+      };
+    default:
+      return {
+        cardHeader: 'Live DSO Waveform Capture',
+        pngHeader: 'LIVE DSO OSCILLOSCOPE TRACE',
+        shortTag: 'CH1 / CH2',
+      };
+  }
+}
+
+/**
+ * Captures the live DSO Oscilloscope canvas (Time, XY, FFT, or Bode),
+ * falling back to an offscreen render from `bodeResult` or `dsoBuffer`.
  */
 export function captureDsoCanvasSnapshot(fallback?: {
   buffer: DsoRingBuffer;
   voltsPerDiv: number;
   timePerDiv: number;
   verticalPosition: number;
+  scopeMode?: ScopeMode;
+  bodeResult?: AcBodeResult | null;
+  transferLabel?: string;
 }): CapturedDsoPng | null {
   if (typeof document !== 'undefined') {
     const canvas = document.querySelector<HTMLCanvasElement>('[data-voltbench-dso-canvas="true"]');
     if (canvas && canvas.width > 0 && canvas.height > 0) {
       try {
+        const rawMode = canvas.dataset.voltbenchScopeMode as ScopeMode | undefined;
+        const mode: ScopeMode =
+          rawMode === 'time' || rawMode === 'xy' || rawMode === 'fft' || rawMode === 'bode'
+            ? rawMode
+            : (fallback?.scopeMode ?? 'time');
         return {
           dataUrl: canvas.toDataURL('image/png'),
           width: canvas.width,
           height: canvas.height,
+          mode,
         };
       } catch {
         // Fall through to offscreen render
@@ -318,6 +391,12 @@ export function captureDsoCanvasSnapshot(fallback?: {
     }
   }
   if (fallback) {
+    if (fallback.scopeMode === 'bode' && fallback.bodeResult) {
+      return renderBodeResultToPng(
+        fallback.bodeResult,
+        fallback.transferLabel ?? 'H(f) = CH2 / CH1',
+      );
+    }
     return renderDsoBufferToPng(
       fallback.buffer,
       fallback.voltsPerDiv,
@@ -374,8 +453,25 @@ export function buildPrintableReportHtml(options: PrintableLabReportOptions): st
     ch1Label,
     ch2Label,
     metrics,
+    bodeResult = null,
     generatedAt = new Date(),
   } = options;
+
+  const modeLabels = getDsoModeLabel(dsoPng?.mode);
+  const dsoMetaHtml =
+    dsoPng?.mode === 'bode' && bodeResult?.ok
+      ? `<span>H(f) = CH2 / CH1 · Passband: ${escapeHtml(
+          `${formatSignedBodeNumber(bodeResult.passbandGainDb, 1)} dB`,
+        )}</span><span>${
+          bodeResult.cutoffHz !== null && bodeResult.cutoffPhaseDeg !== null
+            ? `fc (−3 dB): ${escapeHtml(formatBodeFreq(bodeResult.cutoffHz))} · ${escapeHtml(
+                formatSignedBodeNumber(bodeResult.cutoffPhaseDeg, 1),
+              )}°`
+            : `Span: ${escapeHtml(formatBodeFreq(bodeResult.startHz))} – ${escapeHtml(
+                formatBodeFreq(bodeResult.stopHz),
+              )}`
+        }</span>`
+      : `<span>CH1 (${escapeHtml(ch1Label)}): ${metrics.ch1Vpp.toFixed(2)} Vpp · ${escapeHtml(formatFreqBadge(metrics.ch1Freq))}</span><span>CH2 (${escapeHtml(ch2Label)}): ${metrics.ch2Vdc.toFixed(2)} Vdc · ${metrics.ch2Ripple.toFixed(2)} Vpp</span>`;
 
   const dateStr = formatReportDate(generatedAt);
   const stampStr = formatReportTimestamp(generatedAt);
@@ -765,13 +861,12 @@ export function buildPrintableReportHtml(options: PrintableLabReportOptions): st
       </div>
       <div class="visual-card">
         <div class="visual-header">
-          <span>Live DSO Waveform Capture</span>
-          <span>CH1 / CH2</span>
+          <span>${escapeHtml(modeLabels.cardHeader)}</span>
+          <span>${escapeHtml(modeLabels.shortTag)}</span>
         </div>
         <div class="visual-body">${dsoVisualHtml}</div>
         <div class="dso-meta">
-          <span>CH1 (${escapeHtml(ch1Label)}): ${metrics.ch1Vpp.toFixed(2)} Vpp · ${escapeHtml(formatFreqBadge(metrics.ch1Freq))}</span>
-          <span>CH2 (${escapeHtml(ch2Label)}): ${metrics.ch2Vdc.toFixed(2)} Vdc · ${metrics.ch2Ripple.toFixed(2)} Vpp</span>
+          ${dsoMetaHtml}
         </div>
       </div>
     </section>
@@ -907,9 +1002,11 @@ export async function downloadLabSnapshotPng(options: LabSnapshotPngOptions): Pr
     ch1Label,
     ch2Label,
     metrics,
+    bodeResult = null,
     subtitle,
     generatedAt = new Date(),
   } = options;
+  const modeLabels = getDsoModeLabel(dsoPng?.mode);
 
   const W = 1400;
   const H = 980;
@@ -1032,21 +1129,37 @@ export async function downloadLabSnapshotPng(options: LabSnapshotPngOptions): Pr
 
   ctx.fillStyle = '#CBD5E1';
   ctx.font = '600 11px "IBM Plex Sans", system-ui, sans-serif';
-  ctx.fillText('LIVE DSO OSCILLOSCOPE TRACE', dsoBox.x + 16, dsoBox.y + 24);
+  ctx.fillText(modeLabels.pngHeader, dsoBox.x + 16, dsoBox.y + 24);
 
-  // Live CH1 / CH2 telemetry readout on right of DSO header
+  // Live telemetry readout on right of DSO header
   ctx.textAlign = 'right';
   ctx.font = '600 12px "JetBrains Mono", ui-monospace, monospace';
-  ctx.fillStyle = '#22D3EE';
-  const ch2Text = `CH2 (${ch2Label}): ${metrics.ch2Vdc.toFixed(2)} Vdc · ${metrics.ch2Ripple.toFixed(2)} Vpp`;
-  ctx.fillText(ch2Text, dsoBox.x + dsoBox.w - 16, dsoBox.y + 24);
-  const ch2Width = ctx.measureText(ch2Text).width;
-  ctx.fillStyle = '#FACC15';
-  ctx.fillText(
-    `CH1 (${ch1Label}): ${metrics.ch1Vpp.toFixed(2)} Vpp · ${formatFreqBadge(metrics.ch1Freq)}   |   `,
-    dsoBox.x + dsoBox.w - 16 - ch2Width,
-    dsoBox.y + 24,
-  );
+  if (dsoPng?.mode === 'bode' && bodeResult?.ok) {
+    const rightText =
+      bodeResult.cutoffHz !== null && bodeResult.cutoffPhaseDeg !== null
+        ? `fc: ${formatBodeFreq(bodeResult.cutoffHz)} · ${formatSignedBodeNumber(bodeResult.cutoffPhaseDeg, 1)}°`
+        : `${formatBodeFreq(bodeResult.startHz)} – ${formatBodeFreq(bodeResult.stopHz)}`;
+    ctx.fillStyle = '#39FF9C';
+    ctx.fillText(rightText, dsoBox.x + dsoBox.w - 16, dsoBox.y + 24);
+    const rw = ctx.measureText(rightText).width;
+    ctx.fillStyle = '#FACC15';
+    ctx.fillText(
+      `Passband: ${formatSignedBodeNumber(bodeResult.passbandGainDb, 1)} dB   |   `,
+      dsoBox.x + dsoBox.w - 16 - rw,
+      dsoBox.y + 24,
+    );
+  } else {
+    ctx.fillStyle = '#22D3EE';
+    const ch2Text = `CH2 (${ch2Label}): ${metrics.ch2Vdc.toFixed(2)} Vdc · ${metrics.ch2Ripple.toFixed(2)} Vpp`;
+    ctx.fillText(ch2Text, dsoBox.x + dsoBox.w - 16, dsoBox.y + 24);
+    const ch2Width = ctx.measureText(ch2Text).width;
+    ctx.fillStyle = '#FACC15';
+    ctx.fillText(
+      `CH1 (${ch1Label}): ${metrics.ch1Vpp.toFixed(2)} Vpp · ${formatFreqBadge(metrics.ch1Freq)}   |   `,
+      dsoBox.x + dsoBox.w - 16 - ch2Width,
+      dsoBox.y + 24,
+    );
+  }
   ctx.textAlign = 'left';
 
   if (dsoPng) {
@@ -1057,7 +1170,14 @@ export async function downloadLabSnapshotPng(options: LabSnapshotPngOptions): Pr
       const padBottom = 16;
       const availW = dsoBox.w - padX * 2;
       const availH = dsoBox.h - padTop - padBottom;
-      ctx.drawImage(dsoImg, dsoBox.x + padX, dsoBox.y + padTop, availW, availH);
+      const srcW = dsoPng.width || dsoImg.naturalWidth || availW;
+      const srcH = dsoPng.height || dsoImg.naturalHeight || availH;
+      const scale = Math.min(availW / srcW, availH / srcH);
+      const drawW = srcW * scale;
+      const drawH = srcH * scale;
+      const drawX = dsoBox.x + padX + (availW - drawW) / 2;
+      const drawY = dsoBox.y + padTop + (availH - drawH) / 2;
+      ctx.drawImage(dsoImg, drawX, drawY, drawW, drawH);
     } catch {
       // Ignore raster error
     }

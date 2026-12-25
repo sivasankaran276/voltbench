@@ -1,7 +1,21 @@
 import { AlertTriangle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
-import type { DsoRingBuffer, ScopeMetrics } from '../hooks/useSimulation';
+import type { ScopeProbeDef } from '../data/starterCircuits';
+import { sampleBodeAtFrequency } from '../engine/acSolver';
+import type { AcBodeResult, AcResponseType } from '../engine/acSolver';
+import type { DsoRingBuffer, ScopeMetrics, ScopeMode } from '../hooks/useSimulation';
+import {
+  BODE_PLOT_PADDING,
+  BODE_SPANS,
+  DEFAULT_BODE_SPAN_ID,
+  bodeXToFreq,
+  formatBodeFreq,
+  formatSignedBodeNumber,
+  getBodeSpanById,
+  renderBodePlotToCanvas,
+} from '../utils/bodeRenderer';
+import type { BodeSpanId } from '../utils/bodeRenderer';
 import { computeFftSpectrum, largestPowerOfTwo } from '../utils/fft';
 import type { FftSpectrumResult } from '../utils/fft';
 import { RotaryKnob } from './ui/RotaryKnob';
@@ -11,17 +25,46 @@ export interface OscilloscopeProps {
   metrics: ScopeMetrics;
   ch1Label: string;
   ch2Label: string;
+  ch1Probe?: ScopeProbeDef;
+  ch2Probe?: ScopeProbeDef;
   voltsPerDiv: number;
   onChangeVoltsPerDiv: (v: number) => void;
   timePerDiv: number;
   onChangeTimePerDiv: (t: number) => void;
   verticalPosition: number;
   onChangeVerticalPosition: (pos: number) => void;
+  scopeMode?: ScopeMode;
+  onChangeScopeMode?: (mode: ScopeMode) => void;
+  bodeSpanId?: BodeSpanId;
+  onChangeBodeSpanId?: (spanId: BodeSpanId) => void;
+  bodeResult?: AcBodeResult | null;
 }
 
-type ScopeMode = 'time' | 'xy' | 'fft';
 type FftSource = 'ch1' | 'ch2';
 type FftUnit = 'dbv' | 'vrms';
+
+interface BodeCursorReadout {
+  frequencyHz: number;
+  magnitudeDb: number;
+  phaseDeg: number;
+}
+
+function formatResponseBadge(type: AcResponseType): string {
+  switch (type) {
+    case 'lowpass':
+      return 'LPF −20dB/dec';
+    case 'highpass':
+      return 'HPF +20dB/dec';
+    case 'bandpass':
+      return 'Bandpass';
+    case 'bandstop':
+      return 'Bandstop';
+    case 'flat':
+      return 'Flat Band';
+    default:
+      return 'No AC Path';
+  }
+}
 
 interface CursorReadout {
   dt: number;
@@ -161,17 +204,58 @@ export function Oscilloscope({
   metrics,
   ch1Label,
   ch2Label,
+  ch1Probe,
   voltsPerDiv,
   onChangeVoltsPerDiv,
   timePerDiv,
   onChangeTimePerDiv,
   verticalPosition,
   onChangeVerticalPosition,
+  scopeMode: controlledScopeMode,
+  onChangeScopeMode,
+  bodeSpanId: controlledBodeSpanId,
+  onChangeBodeSpanId,
+  bodeResult = null,
 }: OscilloscopeProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
-  const [scopeMode, setScopeMode] = useState<ScopeMode>('time');
+  const [internalScopeMode, setInternalScopeMode] = useState<ScopeMode>('time');
+  const [internalBodeSpanId, setInternalBodeSpanId] = useState<BodeSpanId>(DEFAULT_BODE_SPAN_ID);
+  const scopeMode = controlledScopeMode ?? internalScopeMode;
+  const setScopeMode = useCallback(
+    (next: ScopeMode) => {
+      if (onChangeScopeMode) {
+        onChangeScopeMode(next);
+      } else {
+        setInternalScopeMode(next);
+      }
+    },
+    [onChangeScopeMode],
+  );
+  const bodeSpanId = controlledBodeSpanId ?? internalBodeSpanId;
+  const setBodeSpanId = useCallback(
+    (next: BodeSpanId) => {
+      if (onChangeBodeSpanId) {
+        onChangeBodeSpanId(next);
+      } else {
+        setInternalBodeSpanId(next);
+      }
+    },
+    [onChangeBodeSpanId],
+  );
+
+  const activeBodeSpan = getBodeSpanById(bodeSpanId);
+  const ch1IsGroundOrUnset =
+    ch1Probe !== undefined &&
+    (!ch1Probe.posNode ||
+      ch1Probe.posNode.toLowerCase() === 'gnd' ||
+      ch1Probe.posNode.toLowerCase() === 'ground') &&
+    (!ch1Probe.negNode ||
+      ch1Probe.negNode.toLowerCase() === 'gnd' ||
+      ch1Probe.negNode.toLowerCase() === 'ground');
+  const transferLabel = ch1IsGroundOrUnset ? 'H(f) = CH2 / 1V' : 'H(f) = CH2 / CH1';
+
   const [showCh1, setShowCh1] = useState(true);
   const [showCh2, setShowCh2] = useState(true);
   const [showCursors, setShowCursors] = useState(false);
@@ -189,12 +273,17 @@ export function Oscilloscope({
     vpp: 0,
     vrms: 0,
   });
+  const [bodeCursorReadout, setBodeCursorReadout] = useState<BodeCursorReadout | null>(null);
   const [hoveringCursor, setHoveringCursor] = useState(false);
 
   // Draggable normalized cursor positions (0.02..0.98 across CRT width) kept in a ref for 60fps drag
   const cursorsRef = useRef<{ c1: number; c2: number }>({ c1: 0.28, c2: 0.72 });
   const draggingCursorRef = useRef<'c1' | 'c2' | null>(null);
+  const draggingBodeCursorRef = useRef<boolean>(false);
+  const bodeCursorFreqRef = useRef<number | null>(null);
+  const bodeResultRef = useRef<AcBodeResult | null>(bodeResult);
   const lastHudSyncRef = useRef<number>(0);
+  const lastBodeHudSyncRef = useRef<number>(0);
 
   // Reusable scratch buffer & cached FFT spectrum (zero per-frame heap churn)
   const fftScratchRef = useRef<Float32Array>(new Float32Array(1024));
@@ -220,7 +309,14 @@ export function Oscilloscope({
     showMath,
     fftSource,
     fftUnit,
+    transferLabel,
+    spanStartHz: activeBodeSpan.startHz,
+    spanStopHz: activeBodeSpan.stopHz,
   });
+
+  useEffect(() => {
+    bodeResultRef.current = bodeResult;
+  }, [bodeResult]);
 
   useEffect(() => {
     configRef.current = {
@@ -234,8 +330,13 @@ export function Oscilloscope({
       showMath,
       fftSource,
       fftUnit,
+      transferLabel,
+      spanStartHz: activeBodeSpan.startHz,
+      spanStopHz: activeBodeSpan.stopHz,
     };
   }, [
+    activeBodeSpan.startHz,
+    activeBodeSpan.stopHz,
     scopeMode,
     voltsPerDiv,
     timePerDiv,
@@ -246,10 +347,43 @@ export function Oscilloscope({
     showMath,
     fftSource,
     fftUnit,
+    transferLabel,
   ]);
+
+  const updateBodeCursorAtClientX = useCallback((clientX: number, forceSync = false) => {
+    const canvas = canvasRef.current;
+    const res = bodeResultRef.current;
+    if (!canvas || !res || !res.ok || res.points.length < 2) {
+      bodeCursorFreqRef.current = null;
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const px = clientX - rect.left;
+    const plotW = Math.max(60, rect.width - BODE_PLOT_PADDING.left - BODE_PLOT_PADDING.right);
+    const freq = bodeXToFreq(px, res.startHz, res.stopHz, BODE_PLOT_PADDING.left, plotW);
+    bodeCursorFreqRef.current = freq;
+
+    const now = performance.now();
+    if (forceSync || now - lastBodeHudSyncRef.current >= 40) {
+      const sample = sampleBodeAtFrequency(res, freq);
+      setBodeCursorReadout(sample);
+      lastBodeHudSyncRef.current = now;
+    }
+  }, []);
 
   const handleCanvasPointerDown = useCallback((e: ReactPointerEvent<HTMLCanvasElement>) => {
     const cfg = configRef.current;
+    if (cfg.scopeMode === 'bode') {
+      draggingBodeCursorRef.current = true;
+      updateBodeCursorAtClientX(e.clientX, true);
+      try {
+        canvasRef.current?.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic pointer capture errors
+      }
+      return;
+    }
     if (cfg.scopeMode !== 'time' || !cfg.showCursors) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -270,10 +404,14 @@ export function Oscilloscope({
     } catch {
       // Ignore synthetic pointer capture errors
     }
-  }, []);
+  }, [updateBodeCursorAtClientX]);
 
   const handleCanvasPointerMove = useCallback((e: ReactPointerEvent<HTMLCanvasElement>) => {
     const cfg = configRef.current;
+    if (cfg.scopeMode === 'bode') {
+      updateBodeCursorAtClientX(e.clientX);
+      return;
+    }
     if (cfg.scopeMode !== 'time' || !cfg.showCursors) {
       if (hoveringCursor) setHoveringCursor(false);
       return;
@@ -297,9 +435,18 @@ export function Oscilloscope({
     if (near !== hoveringCursor) {
       setHoveringCursor(near);
     }
-  }, [hoveringCursor]);
+  }, [hoveringCursor, updateBodeCursorAtClientX]);
 
   const handleCanvasPointerEnd = useCallback((e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (draggingBodeCursorRef.current) {
+      draggingBodeCursorRef.current = false;
+      try {
+        canvasRef.current?.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore release errors
+      }
+      return;
+    }
     if (!draggingCursorRef.current) return;
     draggingCursorRef.current = null;
     try {
@@ -1010,13 +1157,21 @@ export function Oscilloscope({
     };
 
     const drawFrame = (now: number) => {
-      const mode = configRef.current.scopeMode;
+      const cfg = configRef.current;
+      const mode = cfg.scopeMode;
       if (mode === 'time') {
         drawTimeMode(now);
       } else if (mode === 'xy') {
         drawXyMode();
-      } else {
+      } else if (mode === 'fft') {
         drawFftMode();
+      } else {
+        renderBodePlotToCanvas(ctx, width, height, bodeResultRef.current, {
+          transferLabel: cfg.transferLabel,
+          cursorFrequencyHz: bodeCursorFreqRef.current,
+          spanStartHz: cfg.spanStartHz,
+          spanStopHz: cfg.spanStopHz,
+        });
       }
       rafId = window.requestAnimationFrame(drawFrame);
     };
@@ -1039,7 +1194,7 @@ export function Oscilloscope({
             DSO
           </span>
 
-          {/* Sleek Mode Pill: Time | XY | FFT */}
+          {/* Sleek Mode Pill: Time | XY | FFT | Bode */}
           <div
             role="tablist"
             aria-label="Oscilloscope mode"
@@ -1050,6 +1205,7 @@ export function Oscilloscope({
                 { id: 'time', label: 'Time' },
                 { id: 'xy', label: 'XY' },
                 { id: 'fft', label: 'FFT' },
+                { id: 'bode', label: 'Bode' },
               ] as const
             ).map((m) => {
               const active = scopeMode === m.id;
@@ -1152,6 +1308,35 @@ export function Oscilloscope({
               Lissajous
             </span>
           )}
+
+          {/* Bode Mode Controls: Span Selector & H(f) Indicator */}
+          {scopeMode === 'bode' && (
+            <div className="flex items-center gap-1 shrink-0">
+              <div
+                role="group"
+                aria-label="Bode frequency span"
+                className="flex items-center bg-[#0f141a] p-0.5 rounded border border-slate-700/75"
+              >
+                {BODE_SPANS.map((span) => (
+                  <button
+                    key={span.id}
+                    type="button"
+                    onClick={() => setBodeSpanId(span.id)}
+                    className={`px-1.5 py-0.5 rounded text-[8.5px] font-bold font-mono-tabular cursor-pointer whitespace-nowrap ${
+                      bodeSpanId === span.id
+                        ? 'bg-amber-500/20 text-amber-200 border border-amber-400/50'
+                        : 'text-[#64748B] hover:text-[#CBD5E1] border border-transparent'
+                    }`}
+                  >
+                    {span.label}
+                  </button>
+                ))}
+              </div>
+              <span className="hidden lg:inline text-[8.5px] font-semibold font-mono-tabular text-cyan-200/85 px-1.5 py-0.5 rounded bg-slate-800/70 border border-slate-600/70 whitespace-nowrap">
+                {transferLabel}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -1207,23 +1392,57 @@ export function Oscilloscope({
           <canvas
             ref={canvasRef}
             data-voltbench-dso-canvas="true"
+            data-voltbench-scope-mode={scopeMode}
             onPointerDown={handleCanvasPointerDown}
             onPointerMove={handleCanvasPointerMove}
             onPointerUp={handleCanvasPointerEnd}
             onPointerCancel={handleCanvasPointerEnd}
             onPointerLeave={() => {
+              if (scopeMode === 'bode' && !draggingBodeCursorRef.current) {
+                bodeCursorFreqRef.current = null;
+                setBodeCursorReadout(null);
+              }
               if (!draggingCursorRef.current && hoveringCursor) {
                 setHoveringCursor(false);
               }
             }}
             className={`block w-full h-full ${
-              scopeMode === 'time' && showCursors
-                ? hoveringCursor
-                  ? 'cursor-ew-resize touch-none'
-                  : 'cursor-crosshair touch-none'
-                : ''
+              scopeMode === 'bode'
+                ? 'cursor-crosshair touch-none'
+                : scopeMode === 'time' && showCursors
+                  ? hoveringCursor
+                    ? 'cursor-ew-resize touch-none'
+                    : 'cursor-crosshair touch-none'
+                  : ''
             }`}
           />
+
+          {/* Interactive Bode Cursor HUD Pill */}
+          {scopeMode === 'bode' && bodeCursorReadout && bodeResult?.ok && (
+            <div
+              data-testid="bode-cursor-hud"
+              className="pointer-events-none absolute bottom-4 left-1.5 right-1.5 flex justify-center"
+            >
+              <div className="px-2 py-0.5 rounded bg-[#071115]/92 border border-slate-600/75 font-mono-tabular text-[9px] text-[#E2E8F0] flex items-center gap-2 shadow-[0_2px_10px_rgba(0,0,0,0.65)]">
+                <span>
+                  <span className="text-slate-400 font-semibold">f</span>{' '}
+                  <strong>{formatBodeFreq(bodeCursorReadout.frequencyHz)}</strong>
+                </span>
+                <span>
+                  <span className="text-yellow-300 font-semibold">Gain</span>{' '}
+                  <strong>
+                    {formatSignedBodeNumber(bodeCursorReadout.magnitudeDb, 2)} dB
+                  </strong>
+                </span>
+                <span>
+                  <span className="text-cyan-300 font-semibold">Phase</span>{' '}
+                  <strong>
+                    {formatSignedBodeNumber(bodeCursorReadout.phaseDeg, 1)}°
+                  </strong>
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* Compact Math (CH1−CH2) Readout Chip (Top-Right of CRT in Time Mode) */}
           {scopeMode === 'time' && showMath && (
@@ -1311,53 +1530,114 @@ export function Oscilloscope({
           </div>
 
           {/* Bottom Metric Cards */}
-          <div className="grid grid-cols-2 gap-1 shrink-0">
-            {/* CH1 Yellow Metric Card */}
-            <div className="rounded bg-[#161c22] border border-yellow-400/35 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(250,204,21,0.12)] min-w-0">
-              <div className="flex items-center justify-between text-[8.5px] font-semibold tracking-[0.03em] text-yellow-300 leading-none mb-0.5">
-                <span className="truncate">CH1 · {ch1Label}</span>
+          {scopeMode === 'bode' ? (
+            <div className="grid grid-cols-2 gap-1 shrink-0">
+              {/* Bode Magnitude / Cutoff Card */}
+              <div className="rounded bg-[#161c22] border border-yellow-400/35 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(250,204,21,0.12)] min-w-0">
+                <div className="flex items-center justify-between text-[8.5px] font-semibold tracking-[0.03em] text-yellow-300 leading-none mb-0.5">
+                  <span className="truncate">
+                    {bodeResult?.ok && bodeResult.cutoffHz !== null ? 'Pass · fc (−3dB)' : 'Passband Gain'}
+                  </span>
+                </div>
+                <div className="font-mono-tabular leading-tight flex items-baseline justify-between gap-0.5">
+                  <span className="whitespace-nowrap">
+                    <strong className="text-[11px] font-bold text-[#F1F5F9]">
+                      {bodeResult?.ok
+                        ? formatSignedBodeNumber(bodeResult.passbandGainDb, 1)
+                        : '—'}
+                    </strong>
+                    <span className="text-[8px] font-medium text-[#94A3B8] ml-0.5">dB</span>
+                  </span>
+                  <span className="whitespace-nowrap">
+                    <strong className="text-[9.5px] font-semibold text-emerald-300">
+                      {bodeResult?.ok && bodeResult.cutoffHz !== null
+                        ? formatBodeFreq(bodeResult.cutoffHz)
+                        : bodeResult?.ok && bodeResult.peakFrequencyHz !== null
+                          ? formatBodeFreq(bodeResult.peakFrequencyHz)
+                          : '—'}
+                    </strong>
+                  </span>
+                </div>
               </div>
-              <div className="font-mono-tabular leading-tight flex items-baseline justify-between gap-0.5">
-                <span className="whitespace-nowrap">
-                  <strong className="text-[11px] font-bold text-[#F1F5F9]">
-                    {metrics.ch1Vpp.toFixed(1)}
-                  </strong>
-                  <span className="text-[8px] font-medium text-[#94A3B8] ml-0.5">Vpp</span>
-                </span>
-                <span className="whitespace-nowrap">
-                  <strong className="text-[10px] font-semibold text-yellow-200">
-                    {ch1Freq.value}
-                  </strong>
-                  {ch1Freq.unit && (
-                    <span className="text-[8px] font-medium text-[#94A3B8] ml-0.5">
-                      {ch1Freq.unit}
-                    </span>
-                  )}
-                </span>
-              </div>
-            </div>
 
-            {/* CH2 Cyan Metric Card */}
-            <div className="rounded bg-[#161c22] border border-cyan-400/35 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(34,211,238,0.12)] min-w-0">
-              <div className="flex items-center justify-between text-[8.5px] font-semibold tracking-[0.03em] text-cyan-300 leading-none mb-0.5">
-                <span className="truncate">CH2 · {ch2Label}</span>
-              </div>
-              <div className="font-mono-tabular leading-tight flex items-baseline justify-between gap-0.5">
-                <span className="whitespace-nowrap">
-                  <strong className="text-[11px] font-bold text-[#F1F5F9]">
-                    {formatSignedValue(metrics.ch2Vdc, 2)}
-                  </strong>
-                  <span className="text-[8px] font-medium text-[#94A3B8] ml-0.5">V</span>
-                </span>
-                <span className="whitespace-nowrap">
-                  <strong className="text-[10px] font-semibold text-cyan-200">
-                    {metrics.ch2Ripple.toFixed(2)}
-                  </strong>
-                  <span className="text-[8px] font-medium text-[#94A3B8] ml-0.5">Vpp</span>
-                </span>
+              {/* Bode Phase / Response Type Card */}
+              <div className="rounded bg-[#161c22] border border-cyan-400/35 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(34,211,238,0.12)] min-w-0">
+                <div className="flex items-center justify-between text-[8.5px] font-semibold tracking-[0.03em] text-cyan-300 leading-none mb-0.5">
+                  <span className="truncate">
+                    {bodeResult?.ok && bodeResult.cutoffPhaseDeg !== null
+                      ? 'Phase @ fc'
+                      : 'Response'}
+                  </span>
+                </div>
+                <div className="font-mono-tabular leading-tight flex items-baseline justify-between gap-0.5">
+                  <span className="whitespace-nowrap">
+                    <strong className="text-[11px] font-bold text-[#F1F5F9]">
+                      {bodeResult?.ok && bodeResult.cutoffPhaseDeg !== null
+                        ? `${formatSignedBodeNumber(bodeResult.cutoffPhaseDeg, 1)}°`
+                        : bodeResult?.ok && bodeResult.points.length > 0
+                          ? `${formatSignedBodeNumber(
+                              bodeResult.points[Math.floor(bodeResult.points.length / 2)]
+                                .wrappedPhaseDeg,
+                              1,
+                            )}°`
+                          : '—'}
+                    </strong>
+                  </span>
+                  <span className="whitespace-nowrap text-[8px] font-semibold text-cyan-200 truncate">
+                    {bodeResult?.ok ? formatResponseBadge(bodeResult.responseType).split(' ')[0] : 'N/A'}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-1 shrink-0">
+              {/* CH1 Yellow Metric Card */}
+              <div className="rounded bg-[#161c22] border border-yellow-400/35 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(250,204,21,0.12)] min-w-0">
+                <div className="flex items-center justify-between text-[8.5px] font-semibold tracking-[0.03em] text-yellow-300 leading-none mb-0.5">
+                  <span className="truncate">CH1 · {ch1Label}</span>
+                </div>
+                <div className="font-mono-tabular leading-tight flex items-baseline justify-between gap-0.5">
+                  <span className="whitespace-nowrap">
+                    <strong className="text-[11px] font-bold text-[#F1F5F9]">
+                      {metrics.ch1Vpp.toFixed(1)}
+                    </strong>
+                    <span className="text-[8px] font-medium text-[#94A3B8] ml-0.5">Vpp</span>
+                  </span>
+                  <span className="whitespace-nowrap">
+                    <strong className="text-[10px] font-semibold text-yellow-200">
+                      {ch1Freq.value}
+                    </strong>
+                    {ch1Freq.unit && (
+                      <span className="text-[8px] font-medium text-[#94A3B8] ml-0.5">
+                        {ch1Freq.unit}
+                      </span>
+                    )}
+                  </span>
+                </div>
+              </div>
+
+              {/* CH2 Cyan Metric Card */}
+              <div className="rounded bg-[#161c22] border border-cyan-400/35 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(34,211,238,0.12)] min-w-0">
+                <div className="flex items-center justify-between text-[8.5px] font-semibold tracking-[0.03em] text-cyan-300 leading-none mb-0.5">
+                  <span className="truncate">CH2 · {ch2Label}</span>
+                </div>
+                <div className="font-mono-tabular leading-tight flex items-baseline justify-between gap-0.5">
+                  <span className="whitespace-nowrap">
+                    <strong className="text-[11px] font-bold text-[#F1F5F9]">
+                      {formatSignedValue(metrics.ch2Vdc, 2)}
+                    </strong>
+                    <span className="text-[8px] font-medium text-[#94A3B8] ml-0.5">V</span>
+                  </span>
+                  <span className="whitespace-nowrap">
+                    <strong className="text-[10px] font-semibold text-cyan-200">
+                      {metrics.ch2Ripple.toFixed(2)}
+                    </strong>
+                    <span className="text-[8px] font-medium text-[#94A3B8] ml-0.5">Vpp</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </section>
