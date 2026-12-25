@@ -1,5 +1,6 @@
 import type {
   AcSourceComponent,
+  BjtRegion,
   CircuitComponent,
   ComponentReadout,
   DcMotorComponent,
@@ -7,6 +8,10 @@ import type {
   DcSourceComponent,
   DiodeComponent,
   LedComponent,
+  MosfetRegion,
+  MosfetTerminalState,
+  NmosComponent,
+  NpnBjtComponent,
   OpAmpComponent,
   OpAmpRegion,
   PotentiometerComponent,
@@ -50,6 +55,23 @@ export const DEFAULT_MOTOR_KT = 0.05; // N*m / A
 export const DEFAULT_MOTOR_INERTIA = 1e-4; // kg*m^2
 export const DEFAULT_MOTOR_DAMPING = 1e-4; // N*m*s / rad
 
+export const DEFAULT_BJT_BETA = 100; // Forward common-emitter current gain beta_F
+export const DEFAULT_BJT_BETA_R = 1; // Reverse current gain beta_R
+export const DEFAULT_BJT_IS = 1e-14; // Saturation current I_S (A)
+export const DEFAULT_BJT_VT = 0.02585; // Thermal voltage V_T (V) at 300 K
+export const DEFAULT_BJT_VAF = 100; // Forward Early voltage V_A (V)
+export const DEFAULT_BJT_MAX_POWER = 0.625; // TO-92 2N2222/BC547 class (W)
+
+export const DEFAULT_NMOS_VTH = 2.0; // Threshold voltage V_TH (V)
+export const DEFAULT_NMOS_KP = 0.02; // Transconductance parameter K_n (A/V^2)
+export const DEFAULT_NMOS_LAMBDA = 0.02; // Channel-length modulation lambda (V^-1)
+export const DEFAULT_NMOS_MAX_POWER = 1.0; // Max rated power dissipation (W)
+
+export const TRANSISTOR_JUNCTION_GMIN = 1e-12; // Junction/gate shunt leakage conductance (S)
+
+const MAX_EXP_ARG = 80;
+const EXP_80 = Math.exp(MAX_EXP_ARG);
+
 /** Tiny DC resistance for ideal inductors in DC operating point to prevent parallel-inductor singularity. */
 const INDUCTOR_DC_RESISTANCE = 1e-6;
 
@@ -62,6 +84,8 @@ export interface StampContext {
   getNodeIndex: (nodeId: string) => number;
   getAuxIndex: (componentId: string) => number;
   state: SimulationState;
+  /** Optional independent source scaling factor for homotopy source-stepping (default: 1). */
+  sourceScale?: number;
 }
 
 export interface MotorCompanion {
@@ -118,6 +142,18 @@ export function getComponentTerminalNodes(comp: CircuitComponent): string[] {
         comp.terminals.common,
         comp.terminals.nc,
         comp.terminals.no,
+      ];
+    case 'npn_bjt':
+      return [
+        comp.terminals.collector,
+        comp.terminals.base,
+        comp.terminals.emitter,
+      ];
+    case 'nmos':
+      return [
+        comp.terminals.drain,
+        comp.terminals.gate,
+        comp.terminals.source,
       ];
   }
 }
@@ -317,6 +353,322 @@ export function getDcMotorParams(comp: DcMotorComponent): {
   };
 }
 
+export function getNpnBjtParams(comp: NpnBjtComponent): {
+  beta: number;
+  betaR: number;
+  is: number;
+  vt: number;
+  vaf: number;
+  maxPower: number;
+} {
+  return {
+    beta: Math.max(Number.isFinite(comp.beta) ? comp.beta! : DEFAULT_BJT_BETA, 1e-3),
+    betaR: Math.max(Number.isFinite(comp.betaR) ? comp.betaR! : DEFAULT_BJT_BETA_R, 1e-3),
+    is: Math.max(Number.isFinite(comp.is) ? comp.is! : DEFAULT_BJT_IS, 1e-20),
+    vt: Math.max(Number.isFinite(comp.vt) ? comp.vt! : DEFAULT_BJT_VT, 1e-3),
+    vaf: Math.max(Number.isFinite(comp.vaf) ? comp.vaf! : DEFAULT_BJT_VAF, 1),
+    maxPower: Math.max(
+      Number.isFinite(comp.maxPower) ? comp.maxPower! : DEFAULT_BJT_MAX_POWER,
+      1e-6,
+    ),
+  };
+}
+
+export function getNmosParams(comp: NmosComponent): {
+  vth: number;
+  kp: number;
+  lambda: number;
+  maxPower: number;
+} {
+  return {
+    vth: Number.isFinite(comp.vth) ? comp.vth! : DEFAULT_NMOS_VTH,
+    kp: Math.max(Number.isFinite(comp.kp) ? comp.kp! : DEFAULT_NMOS_KP, 0),
+    lambda: Math.max(Number.isFinite(comp.lambda) ? comp.lambda! : DEFAULT_NMOS_LAMBDA, 0),
+    maxPower: Math.max(
+      Number.isFinite(comp.maxPower) ? comp.maxPower! : DEFAULT_NMOS_MAX_POWER,
+      1e-6,
+    ),
+  };
+}
+
+/**
+ * Overflow-safe exponential with C1-continuous linear continuation above MAX_EXP_ARG = 80.
+ */
+function safeExp(x: number): { val: number; dVal: number } {
+  if (!Number.isFinite(x)) {
+    return x > 0 ? { val: EXP_80, dVal: EXP_80 } : { val: 0, dVal: 0 };
+  }
+  if (x <= MAX_EXP_ARG) {
+    const e = Math.exp(x);
+    return { val: e, dVal: e };
+  }
+  return {
+    val: EXP_80 * (1 + (x - MAX_EXP_ARG)),
+    dVal: EXP_80,
+  };
+}
+
+/**
+ * Critical junction voltage Vcrit for SPICE pnjlim logarithmic damping.
+ */
+export function computeBjtVcrit(vt: number, is: number): number {
+  const safeVt = Math.max(vt, 1e-3);
+  const safeIs = Math.max(is, 1e-20);
+  return Math.max(safeVt * Math.log(safeVt / (Math.SQRT2 * safeIs)), 2 * safeVt);
+}
+
+/**
+ * SPICE3f5 logarithmic junction voltage limiter (pnjlim) preventing exponential overflow
+ * between Newton-Raphson iterations.
+ */
+export function pnjlim(
+  vnew: number,
+  vold: number,
+  vt: number,
+  vcrit: number,
+): number {
+  if (!Number.isFinite(vnew)) {
+    return vold;
+  }
+  const safeVt = Math.max(vt, 1e-3);
+  if (vnew > vcrit && Math.abs(vnew - vold) > 2 * safeVt) {
+    if (vold > 0) {
+      const arg = 1 + (vnew - vold) / safeVt;
+      if (arg > 0) {
+        return vold + safeVt * Math.log(arg);
+      }
+      return vcrit;
+    }
+    return safeVt * Math.log(vnew / safeVt);
+  }
+  if (vnew < vold - 10) {
+    return vold - 10;
+  }
+  return vnew;
+}
+
+/**
+ * SPICE fetlim-style step clamping across the MOSFET threshold boundary V_TH
+ * and V_DS = 0 reversal point to prevent Newton oscillation.
+ */
+export function limitMosfetVoltages(
+  vgsNew: number,
+  vdsNew: number,
+  vgsOld: number,
+  vdsOld: number,
+  vth: number,
+): MosfetTerminalState {
+  if (!Number.isFinite(vgsNew) || !Number.isFinite(vdsNew)) {
+    return { vgs: vgsOld, vds: vdsOld };
+  }
+
+  let vgs = vgsNew;
+  if (vgsOld >= vth) {
+    if (vgsNew < vth - 0.5) {
+      vgs =
+        vgsOld < vth + 3.5
+          ? vth - 0.25
+          : Math.max(vth + 0.5, (vgsOld + vth) * 0.5);
+    } else if (vgsNew > vgsOld + 2.5) {
+      vgs = vgsOld + 2.5;
+    } else if (vgsNew < vgsOld - 2.5) {
+      vgs = vgsOld - 2.5;
+    }
+  } else {
+    if (vgsNew > vth + 0.5) {
+      vgs = vth + 0.25;
+    } else if (vgsNew > vgsOld + 4.0) {
+      vgs = vgsOld + 4.0;
+    } else if (vgsNew < vgsOld - 4.0) {
+      vgs = vgsOld - 4.0;
+    }
+  }
+
+  let vds = vdsNew;
+  if (vdsOld >= 0 && vdsNew < -0.5) {
+    vds = -0.1;
+  } else if (vdsOld < 0 && vdsNew > 0.5) {
+    vds = 0.1;
+  } else if (vdsNew > vdsOld + 5.0) {
+    vds = vdsOld + 5.0;
+  } else if (vdsNew < vdsOld - 5.0) {
+    vds = vdsOld - 5.0;
+  }
+
+  return { vgs, vds };
+}
+
+export interface BjtEvaluation {
+  region: BjtRegion;
+  vbe: number;
+  vbc: number;
+  vce: number;
+  ib: number;
+  ic: number;
+  ie: number;
+  gpi: number;
+  gmu: number;
+  go: number;
+  gm: number;
+  iBeq: number;
+  iCeq: number;
+}
+
+/**
+ * Evaluates the Ebers-Moll NPN BJT model with smooth Early modulation and Gmin leakage,
+ * returning exact terminal currents, Jacobian conductances, and companion RHS currents.
+ */
+export function evaluateNpnBjt(
+  comp: NpnBjtComponent,
+  vbe: number,
+  vbc: number,
+): BjtEvaluation {
+  const { beta, betaR, is, vt, vaf } = getNpnBjtParams(comp);
+  const vce = vbe - vbc;
+
+  const ef = safeExp(vbe / vt);
+  const iF = is * (ef.val - 1);
+  const gF = (is / vt) * ef.dVal;
+
+  const er = safeExp(vbc / vt);
+  const iR = is * (er.val - 1);
+  const gR = (is / vt) * er.dVal;
+
+  // C1-smooth strictly positive Early modulation factor
+  let fEarly: number;
+  let dfEarly: number;
+  if (vbc <= 0) {
+    fEarly = 1 - vbc / vaf;
+    dfEarly = -1 / vaf;
+  } else {
+    const denom = 1 + vbc / vaf;
+    fEarly = 1 / denom;
+    dfEarly = -1 / (vaf * denom * denom);
+  }
+
+  const gmin = TRANSISTOR_JUNCTION_GMIN;
+  const ib = iF / beta + iR / betaR + gmin * vbe + gmin * vbc;
+  const ic = (iF - iR) * fEarly - iR / betaR - gmin * vbc + gmin * vce;
+  const ie = ib + ic;
+
+  const gpi = gF / beta + gmin;
+  const gmu = gR / betaR + gmin;
+  const go = gR * fEarly - (iF - iR) * dfEarly + gmin;
+  const gm = (gF - gR) * fEarly + (iF - iR) * dfEarly;
+
+  const iBeq = ib - gpi * vbe - gmu * vbc;
+  const iCeq = ic - gm * vbe - go * vce + gmu * vbc;
+
+  const vOn = 0.45;
+  const vSatBc = 0.40;
+  let region: BjtRegion;
+  if (vbe >= vOn && vbc >= vSatBc) {
+    region = 'saturation';
+  } else if (vbe >= vOn && vbc < vSatBc) {
+    region = 'active';
+  } else if (vbe < vOn && vbc >= vOn) {
+    region = 'reverse_active';
+  } else {
+    region = 'cutoff';
+  }
+
+  return {
+    region,
+    vbe,
+    vbc,
+    vce,
+    ib,
+    ic,
+    ie,
+    gpi,
+    gmu,
+    go,
+    gm,
+    iBeq,
+    iCeq,
+  };
+}
+
+export interface MosfetEvaluation {
+  region: MosfetRegion;
+  vgs: number;
+  vds: number;
+  idChannel: number;
+  id: number;
+  gm: number;
+  gds: number;
+  iDeq: number;
+  reversed: boolean;
+}
+
+/**
+ * Evaluates the Shichman-Hodges Level-1 N-Channel enhancement MOSFET model with symmetric
+ * source/drain reversal when V_DS < 0, exact Jacobian (g_m, g_ds), and Gmin leakage.
+ */
+export function evaluateNmos(
+  comp: NmosComponent,
+  vgs: number,
+  vds: number,
+): MosfetEvaluation {
+  const { vth, kp, lambda } = getNmosParams(comp);
+
+  const reversed = vds < 0;
+  const vgsEff = reversed ? vgs - vds : vgs;
+  const vdsEff = reversed ? -vds : vds;
+
+  let region: MosfetRegion = 'cutoff';
+  let iCh = 0;
+  let gmEff = 0;
+  let gdsEff = 0;
+
+  if (vgsEff > vth) {
+    const vov = vgsEff - vth;
+    const mod = 1 + lambda * vdsEff;
+    if (vdsEff < vov) {
+      region = 'triode';
+      const base = vov * vdsEff - 0.5 * vdsEff * vdsEff;
+      iCh = kp * base * mod;
+      gmEff = kp * vdsEff * mod;
+      gdsEff = kp * (vov - vdsEff) * mod + kp * lambda * base;
+    } else {
+      region = 'saturation';
+      const halfKpVov2 = 0.5 * kp * vov * vov;
+      iCh = halfKpVov2 * mod;
+      gmEff = kp * vov * mod;
+      gdsEff = halfKpVov2 * lambda;
+    }
+  }
+
+  let idChannel: number;
+  let gm: number;
+  let gds: number;
+  if (!reversed) {
+    idChannel = iCh;
+    gm = gmEff;
+    gds = gdsEff;
+  } else {
+    idChannel = -iCh;
+    gm = -gmEff;
+    gds = gdsEff + gmEff;
+  }
+
+  const iDeq = idChannel - gm * vgs - gds * vds;
+  const gmin = TRANSISTOR_JUNCTION_GMIN;
+  const id = idChannel + gmin * vds + gmin * (vds - vgs);
+
+  return {
+    region,
+    vgs,
+    vds,
+    idChannel,
+    id,
+    gm,
+    gds,
+    iDeq,
+    reversed,
+  };
+}
+
 export function createInitialMotorState(): DcMotorState {
   return {
     omega: 0,
@@ -414,6 +766,32 @@ export function stampCurrentSource(
   }
   if (toNode >= 0) {
     b[toNode] += current;
+  }
+}
+
+/**
+ * Stamps a voltage-controlled current source driving `gm * (V(ctrlPos) - V(ctrlNeg))`
+ * leaving `outPos` and entering `outNeg`.
+ */
+export function stampVccs(
+  A: number[][],
+  outPos: number,
+  outNeg: number,
+  ctrlPos: number,
+  ctrlNeg: number,
+  gm: number,
+): void {
+  if (outPos >= 0 && ctrlPos >= 0) {
+    A[outPos][ctrlPos] += gm;
+  }
+  if (outPos >= 0 && ctrlNeg >= 0) {
+    A[outPos][ctrlNeg] -= gm;
+  }
+  if (outNeg >= 0 && ctrlPos >= 0) {
+    A[outNeg][ctrlPos] -= gm;
+  }
+  if (outNeg >= 0 && ctrlNeg >= 0) {
+    A[outNeg][ctrlNeg] += gm;
   }
 }
 
@@ -536,6 +914,7 @@ export function stampComponent(
   ctx: StampContext,
 ): void {
   const { A, b, mode, time, dt, getNodeIndex, getAuxIndex, state } = ctx;
+  const sourceScale = ctx.sourceScale ?? 1;
 
   switch (comp.type) {
     case 'ground':
@@ -545,7 +924,7 @@ export function stampComponent(
       const pos = getNodeIndex(comp.terminals.pos);
       const neg = getNodeIndex(comp.terminals.neg);
       const aux = getAuxIndex(comp.id);
-      stampVoltageSource(A, b, pos, neg, aux, evaluateDcSource(comp));
+      stampVoltageSource(A, b, pos, neg, aux, evaluateDcSource(comp) * sourceScale);
       return;
     }
 
@@ -553,7 +932,14 @@ export function stampComponent(
       const pos = getNodeIndex(comp.terminals.pos);
       const neg = getNodeIndex(comp.terminals.neg);
       const aux = getAuxIndex(comp.id);
-      stampVoltageSource(A, b, pos, neg, aux, evaluateAcSource(comp, time, mode));
+      stampVoltageSource(
+        A,
+        b,
+        pos,
+        neg,
+        aux,
+        evaluateAcSource(comp, time, mode) * sourceScale,
+      );
       return;
     }
 
@@ -714,11 +1100,42 @@ export function stampComponent(
       stampCurrentSource(b, neg, pos, companion.geq * companion.veq);
       return;
     }
+
+    case 'npn_bjt': {
+      const nodeC = getNodeIndex(comp.terminals.collector);
+      const nodeB = getNodeIndex(comp.terminals.base);
+      const nodeE = getNodeIndex(comp.terminals.emitter);
+      const { vbe, vbc } = state.bjtStates[comp.id] ?? { vbe: 0, vbc: 0 };
+      const m = evaluateNpnBjt(comp, vbe, vbc);
+      stampConductance(A, nodeB, nodeE, m.gpi);
+      stampConductance(A, nodeB, nodeC, m.gmu);
+      stampConductance(A, nodeC, nodeE, m.go);
+      stampVccs(A, nodeC, nodeE, nodeB, nodeE, m.gm);
+      stampCurrentSource(b, nodeB, nodeE, m.iBeq);
+      stampCurrentSource(b, nodeC, nodeE, m.iCeq);
+      return;
+    }
+
+    case 'nmos': {
+      const nodeD = getNodeIndex(comp.terminals.drain);
+      const nodeG = getNodeIndex(comp.terminals.gate);
+      const nodeS = getNodeIndex(comp.terminals.source);
+      const { vgs, vds } = state.mosfetStates[comp.id] ?? { vgs: 0, vds: 0 };
+      const m = evaluateNmos(comp, vgs, vds);
+      const gmin = TRANSISTOR_JUNCTION_GMIN;
+      stampConductance(A, nodeG, nodeS, gmin);
+      stampConductance(A, nodeG, nodeD, gmin);
+      stampConductance(A, nodeD, nodeS, m.gds + gmin);
+      stampVccs(A, nodeD, nodeS, nodeG, nodeS, m.gm);
+      stampCurrentSource(b, nodeD, nodeS, m.iDeq);
+      return;
+    }
   }
 }
 
 /**
- * Evaluates piecewise-linear state transitions for diodes, LEDs, op-amps, and relays.
+ * Evaluates piecewise-linear state transitions for diodes, LEDs, op-amps, and relays,
+ * and Newton-Raphson junction updates (with SPICE pnjlim/fetlim limiting) for BJTs and MOSFETs.
  * Returns `true` if any nonlinear state changed and another Newton iteration is required.
  */
 export function updateNonlinearStates(
@@ -727,6 +1144,7 @@ export function updateNonlinearStates(
   stepStartRelayStates: Readonly<Record<string, boolean>>,
   relaySwitchedThisStep: Set<string>,
   getVoltage: (nodeId: string) => number,
+  dampingFactor = 1,
 ): boolean {
   let changed = false;
 
@@ -830,6 +1248,70 @@ export function updateNonlinearStates(
       if (targetEnergized !== currEnergized && !relaySwitchedThisStep.has(comp.id)) {
         workingState.relayStates[comp.id] = targetEnergized;
         relaySwitchedThisStep.add(comp.id);
+        changed = true;
+      }
+    } else if (comp.type === 'npn_bjt') {
+      const { is, vt } = getNpnBjtParams(comp);
+      const vcrit = computeBjtVcrit(vt, is);
+      const vC = getVoltage(comp.terminals.collector);
+      const vB = getVoltage(comp.terminals.base);
+      const vE = getVoltage(comp.terminals.emitter);
+      const vbeRaw = vB - vE;
+      const vbcRaw = vB - vC;
+
+      const prev = workingState.bjtStates[comp.id] ?? { vbe: 0, vbc: 0 };
+      const prevEval = evaluateNpnBjt(comp, prev.vbe, prev.vbc);
+      const rawEval = evaluateNpnBjt(comp, vbeRaw, vbcRaw);
+
+      const ibLin = prevEval.gpi * vbeRaw + prevEval.gmu * vbcRaw + prevEval.iBeq;
+      const icLin =
+        prevEval.gm * vbeRaw +
+        prevEval.go * (vbeRaw - vbcRaw) -
+        prevEval.gmu * vbcRaw +
+        prevEval.iCeq;
+
+      const isConverged =
+        Math.abs(vbeRaw - prev.vbe) <= 1e-6 &&
+        Math.abs(vbcRaw - prev.vbc) <= 1e-6 &&
+        Math.abs(rawEval.ic - icLin) <= 1e-4 * Math.abs(rawEval.ic) + 1e-11 &&
+        Math.abs(rawEval.ib - ibLin) <= 1e-4 * Math.abs(rawEval.ib) + 1e-11;
+
+      if (isConverged) {
+        workingState.bjtStates[comp.id] = { vbe: vbeRaw, vbc: vbcRaw };
+      } else {
+        const vbeLim = pnjlim(vbeRaw, prev.vbe, vt, vcrit);
+        const vbcLim = pnjlim(vbcRaw, prev.vbc, vt, vcrit);
+        const vbeNext = prev.vbe + dampingFactor * (vbeLim - prev.vbe);
+        const vbcNext = prev.vbc + dampingFactor * (vbcLim - prev.vbc);
+        workingState.bjtStates[comp.id] = { vbe: vbeNext, vbc: vbcNext };
+        changed = true;
+      }
+    } else if (comp.type === 'nmos') {
+      const { vth } = getNmosParams(comp);
+      const vD = getVoltage(comp.terminals.drain);
+      const vG = getVoltage(comp.terminals.gate);
+      const vS = getVoltage(comp.terminals.source);
+      const vgsRaw = vG - vS;
+      const vdsRaw = vD - vS;
+
+      const prev = workingState.mosfetStates[comp.id] ?? { vgs: 0, vds: 0 };
+      const prevEval = evaluateNmos(comp, prev.vgs, prev.vds);
+      const rawEval = evaluateNmos(comp, vgsRaw, vdsRaw);
+
+      const idLin = prevEval.gm * vgsRaw + prevEval.gds * vdsRaw + prevEval.iDeq;
+      const isConverged =
+        Math.abs(vgsRaw - prev.vgs) <= 1e-6 &&
+        Math.abs(vdsRaw - prev.vds) <= 1e-6 &&
+        Math.abs(rawEval.idChannel - idLin) <=
+          1e-4 * Math.abs(rawEval.idChannel) + 1e-11;
+
+      if (isConverged) {
+        workingState.mosfetStates[comp.id] = { vgs: vgsRaw, vds: vdsRaw };
+      } else {
+        const lim = limitMosfetVoltages(vgsRaw, vdsRaw, prev.vgs, prev.vds, vth);
+        const vgsNext = prev.vgs + dampingFactor * (lim.vgs - prev.vgs);
+        const vdsNext = prev.vds + dampingFactor * (lim.vds - prev.vds);
+        workingState.mosfetStates[comp.id] = { vgs: vgsNext, vds: vdsNext };
         changed = true;
       }
     }
@@ -1131,6 +1613,72 @@ export function extractComponentReadoutsAndAdvanceState(
           backEmf,
           torque,
           angle,
+        };
+        break;
+      }
+
+      case 'npn_bjt': {
+        const { maxPower } = getNpnBjtParams(comp);
+        const vC = getVoltage(comp.terminals.collector);
+        const vB = getVoltage(comp.terminals.base);
+        const vE = getVoltage(comp.terminals.emitter);
+        const vbe = vB - vE;
+        const vbc = vB - vC;
+        const vce = vC - vE;
+        const m = evaluateNpnBjt(comp, vbe, vbc);
+        workingState.bjtStates[comp.id] = { vbe, vbc };
+        const power = Math.max(0, vce * m.ic + vbe * m.ib);
+        readouts[comp.id] = {
+          componentId: comp.id,
+          type: comp.type,
+          label,
+          voltageDrop: vce,
+          current: m.ic,
+          power,
+          ratedPower: maxPower,
+          overheated: power > maxPower,
+          conducting: m.region !== 'cutoff',
+          bjtRegion: m.region,
+          vbe,
+          vbc,
+          vce,
+          ib: m.ib,
+          ic: m.ic,
+          ie: m.ie,
+          gm: m.gm,
+          gpi: m.gpi,
+          go: m.go,
+          gmu: m.gmu,
+        };
+        break;
+      }
+
+      case 'nmos': {
+        const { maxPower } = getNmosParams(comp);
+        const vD = getVoltage(comp.terminals.drain);
+        const vG = getVoltage(comp.terminals.gate);
+        const vS = getVoltage(comp.terminals.source);
+        const vgs = vG - vS;
+        const vds = vD - vS;
+        const m = evaluateNmos(comp, vgs, vds);
+        workingState.mosfetStates[comp.id] = { vgs, vds };
+        const power = Math.max(0, vds * m.id);
+        readouts[comp.id] = {
+          componentId: comp.id,
+          type: comp.type,
+          label,
+          voltageDrop: vds,
+          current: m.id,
+          power,
+          ratedPower: maxPower,
+          overheated: power > maxPower,
+          conducting: m.region !== 'cutoff',
+          mosfetRegion: m.region,
+          vgs,
+          vds,
+          id: m.id,
+          gm: m.gm,
+          gds: m.gds,
         };
         break;
       }

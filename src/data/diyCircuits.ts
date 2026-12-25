@@ -56,6 +56,9 @@ export interface DiyComponentParams {
   vSatPos?: number;
   vSatNeg?: number;
   enabled?: boolean;
+  beta?: number;
+  vth?: number;
+  kp?: number;
 }
 
 export interface DiyPlacedComponent {
@@ -127,6 +130,8 @@ export const DIY_COMPONENT_PREFIX: Record<ComponentType, string> = {
   transformer: 'T',
   relay: 'K',
   dc_motor: 'M',
+  npn_bjt: 'Q',
+  nmos: 'M',
 };
 
 export const DIY_LOCAL_PINS: Record<ComponentType, readonly DiyPinDef[]> = {
@@ -193,6 +198,16 @@ export const DIY_LOCAL_PINS: Record<ComponentType, readonly DiyPinDef[]> = {
   dc_motor: [
     { pinId: 'pos', label: '+', localX: -40, localY: 0, dirX: -1, dirY: 0 },
     { pinId: 'neg', label: '−', localX: 40, localY: 0, dirX: 1, dirY: 0 },
+  ],
+  npn_bjt: [
+    { pinId: 'base', label: 'B', localX: -40, localY: 0, dirX: -1, dirY: 0 },
+    { pinId: 'collector', label: 'C', localX: 20, localY: -40, dirX: 0, dirY: -1 },
+    { pinId: 'emitter', label: 'E', localX: 20, localY: 40, dirX: 0, dirY: 1 },
+  ],
+  nmos: [
+    { pinId: 'gate', label: 'G', localX: -40, localY: 0, dirX: -1, dirY: 0 },
+    { pinId: 'drain', label: 'D', localX: 20, localY: -40, dirX: 0, dirY: -1 },
+    { pinId: 'source', label: 'S', localX: 20, localY: 40, dirX: 0, dirY: 1 },
   ],
 };
 
@@ -655,6 +670,10 @@ export function getDefaultParamsForType(type: ComponentType): DiyComponentParams
       return {};
     case 'dc_motor':
       return {};
+    case 'npn_bjt':
+      return { beta: 100 };
+    case 'nmos':
+      return { vth: 2.0, kp: 0.02 };
   }
 }
 
@@ -1155,6 +1174,33 @@ export function compileDiyCircuit(diy: DiyCircuitState): Circuit {
           inertia: DEFAULT_MOTOR_INERTIA,
           damping: DEFAULT_MOTOR_DAMPING,
           loadTorque: 0,
+        });
+        break;
+      case 'npn_bjt':
+        components.push({
+          id,
+          type: 'npn_bjt',
+          label: `${id} (NPN BJT)`,
+          terminals: {
+            collector: `${id}.collector`,
+            base: `${id}.base`,
+            emitter: `${id}.emitter`,
+          },
+          beta: p.beta ?? 100,
+        });
+        break;
+      case 'nmos':
+        components.push({
+          id,
+          type: 'nmos',
+          label: `${id} (NMOS)`,
+          terminals: {
+            drain: `${id}.drain`,
+            gate: `${id}.gate`,
+            source: `${id}.source`,
+          },
+          vth: p.vth ?? 2.0,
+          kp: p.kp ?? 0.02,
         });
         break;
     }

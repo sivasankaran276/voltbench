@@ -11,6 +11,9 @@ import type { Complex } from './complexMatrix';
 import { detectPreSolveFaults } from './faultEngine';
 import { compileNetlist, solveDC } from './mnaSolver';
 import {
+  TRANSISTOR_JUNCTION_GMIN,
+  evaluateNmos,
+  evaluateNpnBjt,
   getDcMotorParams,
   getDiodeParams,
   getOpAmpParams,
@@ -216,6 +219,28 @@ function stampComplexConductance(
     A[n1][n2].im -= gIm;
     A[n2][n1].re -= gRe;
     A[n2][n1].im -= gIm;
+  }
+}
+
+function stampComplexVccs(
+  A: Complex[][],
+  outPos: number,
+  outNeg: number,
+  ctrlPos: number,
+  ctrlNeg: number,
+  gm: number,
+): void {
+  if (outPos >= 0 && ctrlPos >= 0) {
+    A[outPos][ctrlPos].re += gm;
+  }
+  if (outPos >= 0 && ctrlNeg >= 0) {
+    A[outPos][ctrlNeg].re -= gm;
+  }
+  if (outNeg >= 0 && ctrlPos >= 0) {
+    A[outNeg][ctrlPos].re -= gm;
+  }
+  if (outNeg >= 0 && ctrlNeg >= 0) {
+    A[outNeg][ctrlNeg].re += gm;
   }
 }
 
@@ -601,6 +626,32 @@ function solvePreparedFrequencyPoint(
             yMotor.im,
           );
         }
+        break;
+      }
+
+      case 'npn_bjt': {
+        const qPt = dcState.bjtStates?.[comp.id] ?? { vbe: 0, vbc: 0 };
+        const model = evaluateNpnBjt(comp, qPt.vbe, qPt.vbc);
+        const nodeC = getNode(comp.terminals.collector);
+        const nodeB = getNode(comp.terminals.base);
+        const nodeE = getNode(comp.terminals.emitter);
+        stampComplexConductance(A, nodeB, nodeE, model.gpi);
+        stampComplexConductance(A, nodeB, nodeC, model.gmu);
+        stampComplexConductance(A, nodeC, nodeE, model.go);
+        stampComplexVccs(A, nodeC, nodeE, nodeB, nodeE, model.gm);
+        break;
+      }
+
+      case 'nmos': {
+        const qPt = dcState.mosfetStates?.[comp.id] ?? { vgs: 0, vds: 0 };
+        const model = evaluateNmos(comp, qPt.vgs, qPt.vds);
+        const nodeD = getNode(comp.terminals.drain);
+        const nodeG = getNode(comp.terminals.gate);
+        const nodeS = getNode(comp.terminals.source);
+        stampComplexConductance(A, nodeG, nodeS, TRANSISTOR_JUNCTION_GMIN);
+        stampComplexConductance(A, nodeG, nodeD, TRANSISTOR_JUNCTION_GMIN);
+        stampComplexConductance(A, nodeD, nodeS, model.gds + TRANSISTOR_JUNCTION_GMIN);
+        stampComplexVccs(A, nodeD, nodeS, nodeG, nodeS, model.gm);
         break;
       }
     }

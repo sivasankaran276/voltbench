@@ -197,6 +197,18 @@ export function generateExplanation(
       deviceBullets.push(
         `Switch ${label} is ${comp.closed ? 'closed' : 'open'}, passing ${formatCurrent(r.current)}.`,
       );
+    } else if (comp.type === 'npn_bjt') {
+      const region = r.bjtRegion ?? 'cutoff';
+      const regionText =
+        region === 'reverse_active' ? 'reverse active' : region;
+      deviceBullets.push(
+        `NPN BJT ${label} is in ${regionText} mode (V_BE = ${formatVoltage(r.vbe ?? 0)}, V_CE = ${formatVoltage(r.vce ?? 0)}, I_C = ${formatCurrent(r.ic ?? r.current)}).`,
+      );
+    } else if (comp.type === 'nmos') {
+      const region = r.mosfetRegion ?? 'cutoff';
+      deviceBullets.push(
+        `N-MOSFET ${label} is in ${region} mode (V_GS = ${formatVoltage(r.vgs ?? 0)}, V_DS = ${formatVoltage(r.vds ?? 0)}, I_D = ${formatCurrent(r.id ?? r.current)}).`,
+      );
     }
   }
 

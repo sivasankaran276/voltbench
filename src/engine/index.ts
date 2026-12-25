@@ -6,3 +6,4 @@ export * from './faultEngine';
 export * from './explainer';
 export * from './mnaSolver';
 export * from './acSolver';
+export * from './dcSweep';

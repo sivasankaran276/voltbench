@@ -162,6 +162,8 @@ export function createInitialState(circuit: Circuit): SimulationState {
   const opAmpRegions: Record<string, 'linear' | 'sat_pos' | 'sat_neg'> = {};
   const relayStates: Record<string, boolean> = {};
   const motorStates: Record<string, ReturnType<typeof createInitialMotorState>> = {};
+  const bjtStates: SimulationState['bjtStates'] = {};
+  const mosfetStates: SimulationState['mosfetStates'] = {};
 
   for (const comp of circuit.components) {
     switch (comp.type) {
@@ -187,6 +189,12 @@ export function createInitialState(circuit: Circuit): SimulationState {
       case 'dc_motor':
         motorStates[comp.id] = createInitialMotorState();
         break;
+      case 'npn_bjt':
+        bjtStates[comp.id] = { vbe: 0, vbc: 0 };
+        break;
+      case 'nmos':
+        mosfetStates[comp.id] = { vgs: 0, vds: 0 };
+        break;
     }
   }
 
@@ -200,6 +208,8 @@ export function createInitialState(circuit: Circuit): SimulationState {
     opAmpRegions,
     relayStates,
     motorStates,
+    bjtStates,
+    mosfetStates,
   };
 }
 
@@ -207,6 +217,14 @@ function cloneState(state: SimulationState): SimulationState {
   const motorStates: SimulationState['motorStates'] = {};
   for (const [id, ms] of Object.entries(state.motorStates)) {
     motorStates[id] = { ...ms };
+  }
+  const bjtStates: SimulationState['bjtStates'] = {};
+  for (const [id, bs] of Object.entries(state.bjtStates ?? {})) {
+    bjtStates[id] = { ...bs };
+  }
+  const mosfetStates: SimulationState['mosfetStates'] = {};
+  for (const [id, ms] of Object.entries(state.mosfetStates ?? {})) {
+    mosfetStates[id] = { ...ms };
   }
   return {
     time: state.time,
@@ -218,6 +236,8 @@ function cloneState(state: SimulationState): SimulationState {
     opAmpRegions: { ...state.opAmpRegions },
     relayStates: { ...state.relayStates },
     motorStates,
+    bjtStates,
+    mosfetStates,
   };
 }
 
@@ -319,6 +339,10 @@ function solveCore(
       workingState.relayStates[comp.id] = false;
     } else if (comp.type === 'dc_motor' && workingState.motorStates[comp.id] === undefined) {
       workingState.motorStates[comp.id] = createInitialMotorState();
+    } else if (comp.type === 'npn_bjt' && workingState.bjtStates[comp.id] === undefined) {
+      workingState.bjtStates[comp.id] = { vbe: 0, vbc: 0 };
+    } else if (comp.type === 'nmos' && workingState.mosfetStates[comp.id] === undefined) {
+      workingState.mosfetStates[comp.id] = { vgs: 0, vds: 0 };
     }
   }
 
@@ -364,76 +388,193 @@ function solveCore(
     return idx;
   };
 
+  const hasTransistors = circuit.components.some(
+    (c) => c.type === 'npn_bjt' || c.type === 'nmos',
+  );
+  const primaryMaxIterations =
+    options?.maxIterations !== undefined
+      ? maxIterations
+      : hasTransistors
+        ? 50
+        : DEFAULT_MAX_ITERATIONS;
+
   const stepStartRelayStates: Record<string, boolean> = { ...workingState.relayStates };
   const relaySwitchedThisStep = new Set<string>();
 
-  let solution: number[] = createZeroVector(matrixSize);
-  let converged = false;
-  let iterations = 0;
-
-  for (let iter = 0; iter < maxIterations; iter++) {
-    iterations = iter + 1;
-    const A = createZeroMatrix(matrixSize);
-    const b = createZeroVector(matrixSize);
-
-    // Stamp Gmin shunt conductance at every non-ground node for numerical stability.
-    for (let i = 0; i < netlist.nodeCount; i++) {
-      A[i][i] += gmin;
-    }
-
-    // Stamp all circuit components
-    for (const comp of circuit.components) {
-      stampComponent(comp, {
-        A,
-        b,
-        mode,
-        time,
-        dt,
-        getNodeIndex,
-        getAuxIndex,
-        state: workingState,
-      });
-    }
-
-    const linearResult = solveLinearSystem(A, b, pivotTolerance);
-    if (!linearResult.ok) {
-      const singularFault: Fault = {
-        type: 'SINGULAR_MATRIX',
-        severity: 'error',
-        message: `Circuit equations are singular and cannot be solved (${linearResult.reason}).`,
+  type NewtonPassResult =
+    | {
+        ok: true;
+        converged: boolean;
+        iterations: number;
+        solution: number[];
+        state: SimulationState;
+      }
+    | {
+        ok: false;
+        iterations: number;
+        reason: string;
       };
-      return buildZeroFallbackResult(
-        circuit,
-        netlist,
-        prevState,
-        mode,
-        time,
-        dt,
-        iterations,
-        [...preFaults, singularFault],
+
+  const runNewtonPass = (
+    startState: SimulationState,
+    passMaxIterations: number,
+    dampingFactor: number,
+    sourceScale: number,
+  ): NewtonPassResult => {
+    const passState = cloneState(startState);
+    let passSolution: number[] = createZeroVector(matrixSize);
+    let passConverged = false;
+    let passIterations = 0;
+
+    for (let iter = 0; iter < passMaxIterations; iter++) {
+      passIterations = iter + 1;
+      const A = createZeroMatrix(matrixSize);
+      const b = createZeroVector(matrixSize);
+
+      // Stamp Gmin shunt conductance at every non-ground node for numerical stability.
+      for (let i = 0; i < netlist.nodeCount; i++) {
+        A[i][i] += gmin;
+      }
+
+      // Stamp all circuit components
+      for (const comp of circuit.components) {
+        stampComponent(comp, {
+          A,
+          b,
+          mode,
+          time,
+          dt,
+          getNodeIndex,
+          getAuxIndex,
+          state: passState,
+          sourceScale,
+        });
+      }
+
+      const linearResult = solveLinearSystem(A, b, pivotTolerance);
+      if (!linearResult.ok) {
+        return {
+          ok: false,
+          iterations: passIterations,
+          reason: linearResult.reason,
+        };
+      }
+
+      passSolution = linearResult.solution;
+
+      const getVoltageLocal = (nodeId: string): number => {
+        const idx = getNodeIndex(nodeId);
+        return idx < 0 ? 0 : sanitizeFinite(passSolution[idx]);
+      };
+
+      const stateChanged = updateNonlinearStates(
+        circuit.components,
+        passState,
+        stepStartRelayStates,
+        relaySwitchedThisStep,
+        getVoltageLocal,
+        dampingFactor,
       );
+
+      if (!stateChanged) {
+        passConverged = true;
+        break;
+      }
     }
 
-    solution = linearResult.solution;
-
-    const getVoltage = (nodeId: string): number => {
-      const idx = getNodeIndex(nodeId);
-      return idx < 0 ? 0 : sanitizeFinite(solution[idx]);
+    return {
+      ok: true,
+      converged: passConverged,
+      iterations: passIterations,
+      solution: passSolution,
+      state: passState,
     };
+  };
 
-    const stateChanged = updateNonlinearStates(
-      circuit.components,
-      workingState,
-      stepStartRelayStates,
-      relaySwitchedThisStep,
-      getVoltage,
+  let activeState = workingState;
+  let totalIterations = 0;
+  let passResult = runNewtonPass(activeState, primaryMaxIterations, 1.0, 1.0);
+  totalIterations += passResult.iterations;
+
+  if (!passResult.ok) {
+    const singularFault: Fault = {
+      type: 'SINGULAR_MATRIX',
+      severity: 'error',
+      message: `Circuit equations are singular and cannot be solved (${passResult.reason}).`,
+    };
+    return buildZeroFallbackResult(
+      circuit,
+      netlist,
+      prevState,
+      mode,
+      time,
+      dt,
+      totalIterations,
+      [...preFaults, singularFault],
     );
+  }
 
-    if (!stateChanged) {
-      converged = true;
-      break;
+  let solution = passResult.solution;
+  let converged = passResult.converged;
+  activeState = passResult.state;
+
+  // Damped-step / source-stepping homotopy fallback for tough transistor operating points
+  if (!converged && hasTransistors && options?.maxIterations === undefined) {
+    if (mode === 'dc') {
+      let homState = cloneState(workingState);
+      for (const comp of circuit.components) {
+        if (comp.type === 'npn_bjt') {
+          homState.bjtStates[comp.id] = { vbe: 0, vbc: 0 };
+        } else if (comp.type === 'nmos') {
+          homState.mosfetStates[comp.id] = { vgs: 0, vds: 0 };
+        }
+      }
+
+      const alphas = [0.2, 0.4, 0.6, 0.8, 1.0];
+      let homOk = true;
+      for (const alpha of alphas) {
+        const stage = runNewtonPass(homState, 40, 0.6, alpha);
+        totalIterations += stage.iterations;
+        if (!stage.ok) {
+          homOk = false;
+          break;
+        }
+        homState = stage.state;
+        solution = stage.solution;
+        converged = stage.converged;
+      }
+
+      if (homOk) {
+        const polish = runNewtonPass(homState, 25, 1.0, 1.0);
+        totalIterations += polish.iterations;
+        if (polish.ok) {
+          activeState = polish.state;
+          solution = polish.solution;
+          converged = polish.converged;
+        }
+      }
+    } else {
+      const damped = runNewtonPass(workingState, 60, 0.5, 1.0);
+      totalIterations += damped.iterations;
+      if (damped.ok) {
+        activeState = damped.state;
+        solution = damped.solution;
+        converged = damped.converged;
+        if (!converged) {
+          const polish = runNewtonPass(activeState, 25, 1.0, 1.0);
+          totalIterations += polish.iterations;
+          if (polish.ok) {
+            activeState = polish.state;
+            solution = polish.solution;
+            converged = polish.converged;
+          }
+        }
+      }
     }
   }
+
+  const iterations = totalIterations;
+  const finalState = activeState;
 
   const getVoltage = (nodeId: string): number => {
     const idx = getNodeIndex(nodeId);
@@ -464,11 +605,11 @@ function solveCore(
     };
   }
 
-  // Extract component readouts and update dynamic state (C, L, DC motor)
+  // Extract component readouts and update dynamic state (C, L, DC motor, transistors)
   const components = extractComponentReadoutsAndAdvanceState(
     circuit.components,
     prevState,
-    workingState,
+    finalState,
     mode,
     dt,
     getVoltage,
@@ -513,6 +654,48 @@ function solveCore(
     if (readout.wiperVoltage !== undefined) {
       readout.wiperVoltage = sanitizeFinite(readout.wiperVoltage);
     }
+    if (readout.vbe !== undefined) {
+      readout.vbe = sanitizeFinite(readout.vbe);
+    }
+    if (readout.vbc !== undefined) {
+      readout.vbc = sanitizeFinite(readout.vbc);
+    }
+    if (readout.vce !== undefined) {
+      readout.vce = sanitizeFinite(readout.vce);
+    }
+    if (readout.ib !== undefined) {
+      readout.ib = sanitizeFinite(readout.ib);
+    }
+    if (readout.ic !== undefined) {
+      readout.ic = sanitizeFinite(readout.ic);
+    }
+    if (readout.ie !== undefined) {
+      readout.ie = sanitizeFinite(readout.ie);
+    }
+    if (readout.vgs !== undefined) {
+      readout.vgs = sanitizeFinite(readout.vgs);
+    }
+    if (readout.vds !== undefined) {
+      readout.vds = sanitizeFinite(readout.vds);
+    }
+    if (readout.id !== undefined) {
+      readout.id = sanitizeFinite(readout.id);
+    }
+    if (readout.gm !== undefined) {
+      readout.gm = sanitizeFinite(readout.gm);
+    }
+    if (readout.gpi !== undefined) {
+      readout.gpi = sanitizeFinite(readout.gpi);
+    }
+    if (readout.go !== undefined) {
+      readout.go = sanitizeFinite(readout.go);
+    }
+    if (readout.gmu !== undefined) {
+      readout.gmu = sanitizeFinite(readout.gmu);
+    }
+    if (readout.gds !== undefined) {
+      readout.gds = sanitizeFinite(readout.gds);
+    }
   }
 
   // Post-solve fault detection (OVERHEAT, LED_OVERCURRENT, RAIL_CLIPPING)
@@ -529,7 +712,7 @@ function solveCore(
     nodes,
     components,
     faults,
-    state: workingState,
+    state: finalState,
   };
 
   return {

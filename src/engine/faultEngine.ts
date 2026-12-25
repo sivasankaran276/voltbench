@@ -1,6 +1,8 @@
 import {
   getComponentLabel,
   getDiodeParams,
+  getNmosParams,
+  getNpnBjtParams,
   getOpAmpParams,
   getPotentiometerParams,
   getResistorParams,
@@ -233,6 +235,20 @@ export function detectPreSolveFaults(
         }
         break;
       }
+      case 'npn_bjt':
+        touchNet(comp.terminals.collector);
+        touchNet(comp.terminals.base);
+        touchNet(comp.terminals.emitter);
+        addEdge(comp.terminals.base, comp.terminals.emitter);
+        addEdge(comp.terminals.base, comp.terminals.collector);
+        addEdge(comp.terminals.collector, comp.terminals.emitter);
+        break;
+      case 'nmos':
+        touchNet(comp.terminals.drain);
+        touchNet(comp.terminals.gate);
+        touchNet(comp.terminals.source);
+        addEdge(comp.terminals.drain, comp.terminals.source);
+        break;
     }
   }
 
@@ -343,6 +359,30 @@ export function detectPostSolveFaults(
           measuredValue: readout.voltageDrop,
           threshold: vSatNeg,
           message: `Op-amp ${label} output is clipped at the ${vSatNeg.toFixed(2)} V negative supply rail.`,
+        });
+      }
+    } else if (comp.type === 'npn_bjt') {
+      const { maxPower } = getNpnBjtParams(comp);
+      if (readout.power > maxPower + 1e-9) {
+        faults.push({
+          type: 'OVERHEAT',
+          severity: 'warning',
+          componentId: comp.id,
+          measuredValue: readout.power,
+          threshold: maxPower,
+          message: `NPN BJT ${label} is dissipating ${readout.power.toFixed(2)} W, exceeding its ${maxPower.toFixed(3)} W rating (OVERHEAT).`,
+        });
+      }
+    } else if (comp.type === 'nmos') {
+      const { maxPower } = getNmosParams(comp);
+      if (readout.power > maxPower + 1e-9) {
+        faults.push({
+          type: 'OVERHEAT',
+          severity: 'warning',
+          componentId: comp.id,
+          measuredValue: readout.power,
+          threshold: maxPower,
+          message: `N-MOSFET ${label} is dissipating ${readout.power.toFixed(2)} W, exceeding its ${maxPower.toFixed(2)} W rating (OVERHEAT).`,
         });
       }
     }

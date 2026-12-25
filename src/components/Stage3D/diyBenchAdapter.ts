@@ -40,7 +40,7 @@ export function mapDiyPointToBreadboard(pt: Point2D): Point2D {
 }
 
 function mapComponentTypeToKind(type: ComponentType): BreadboardComponentKind {
-  if (type === 'opamp') return 'dip8';
+  if (type === 'opamp' || type === 'npn_bjt' || type === 'nmos') return 'dip8';
   return type;
 }
 

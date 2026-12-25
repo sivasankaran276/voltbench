@@ -1,10 +1,17 @@
 import {
+  DEFAULT_BJT_BETA,
+  DEFAULT_BJT_BETA_R,
+  DEFAULT_BJT_IS,
+  DEFAULT_BJT_VAF,
   DEFAULT_DIODE_VF,
   DEFAULT_LED_VF,
   DEFAULT_MOTOR_KE,
   DEFAULT_MOTOR_KT,
   DEFAULT_MOTOR_LA,
   DEFAULT_MOTOR_RA,
+  DEFAULT_NMOS_KP,
+  DEFAULT_NMOS_LAMBDA,
+  DEFAULT_NMOS_VTH,
   DEFAULT_OPAMP_AOL,
   DEFAULT_OPAMP_VSAT_NEG,
   DEFAULT_OPAMP_VSAT_POS,
@@ -380,6 +387,49 @@ function emitComponentCard(
       lines.push(
         `*   Terminals(${nPos}, ${nNeg}): Ra=${formatSpiceValue(ra)} ohm, La=${formatSpiceValue(la)}H, Ke=${ke} V/(rad/s), Kt=${kt} N*m/A`,
       );
+      return;
+    }
+
+    case 'npn_bjt': {
+      const ref = makeUniqueSpiceRef('Q', comp.id, usedRefs);
+      const nC = nodeOf(comp.terminals.collector);
+      const nB = nodeOf(comp.terminals.base);
+      const nE = nodeOf(comp.terminals.emitter);
+      const isVal = (comp.is ?? DEFAULT_BJT_IS).toExponential(2);
+      const bf = formatSpiceValue(comp.beta ?? DEFAULT_BJT_BETA);
+      const br = formatSpiceValue(comp.betaR ?? DEFAULT_BJT_BETA_R);
+      const vaf = formatSpiceValue(comp.vaf ?? DEFAULT_BJT_VAF);
+      const spec = `NPN(Is=${isVal} Bf=${bf} Br=${br} Vaf=${vaf})`;
+      let modelName = 'Q2N2222';
+      const existing = models.get(modelName);
+      if (existing && !existing.endsWith(spec)) {
+        modelName = `Q2N2222_${sanitizeSpiceIdentifier(comp.id, 'Q')}`;
+      }
+      lines.push(`${ref} ${nC} ${nB} ${nE} ${modelName}`);
+      if (!models.has(modelName)) {
+        models.set(modelName, `.model ${modelName} ${spec}`);
+      }
+      return;
+    }
+
+    case 'nmos': {
+      const ref = makeUniqueSpiceRef('M', comp.id, usedRefs);
+      const nD = nodeOf(comp.terminals.drain);
+      const nG = nodeOf(comp.terminals.gate);
+      const nS = nodeOf(comp.terminals.source);
+      const vto = formatSpiceValue(comp.vth ?? DEFAULT_NMOS_VTH);
+      const kp = formatSpiceValue(comp.kp ?? DEFAULT_NMOS_KP);
+      const lambda = formatSpiceValue(comp.lambda ?? DEFAULT_NMOS_LAMBDA);
+      const spec = `NMOS(Level=1 Vto=${vto} Kp=${kp} Lambda=${lambda})`;
+      let modelName = 'M2N7000';
+      const existing = models.get(modelName);
+      if (existing && !existing.endsWith(spec)) {
+        modelName = `M2N7000_${sanitizeSpiceIdentifier(comp.id, 'M')}`;
+      }
+      lines.push(`${ref} ${nD} ${nG} ${nS} ${nS} ${modelName}`);
+      if (!models.has(modelName)) {
+        models.set(modelName, `.model ${modelName} ${spec}`);
+      }
       return;
     }
   }

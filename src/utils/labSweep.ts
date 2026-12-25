@@ -664,6 +664,10 @@ function describeComponentValue(comp: CircuitComponent): string {
       return `${formatOhms(comp.coilResistance ?? 100)} Coil`;
     case 'dc_motor':
       return 'Brushed DC';
+    case 'npn_bjt':
+      return `β = ${comp.beta ?? 100}`;
+    case 'nmos':
+      return `Vth = ${(comp.vth ?? 2.0).toFixed(1)} V`;
     case 'ground':
       return '0 V Ref';
   }
@@ -691,6 +695,12 @@ function describeComponentStatus(comp: CircuitComponent, res: SimulationResult):
   }
   if (comp.type === 'switch') {
     return comp.closed ? 'Closed' : 'Open';
+  }
+  if (comp.type === 'npn_bjt') {
+    return ro.bjtRegion ?? 'cutoff';
+  }
+  if (comp.type === 'nmos') {
+    return ro.mosfetRegion ?? 'cutoff';
   }
   return 'Nominal';
 }

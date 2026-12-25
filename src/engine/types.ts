@@ -13,13 +13,29 @@ export type ComponentType =
   | 'opamp'
   | 'transformer'
   | 'relay'
-  | 'dc_motor';
+  | 'dc_motor'
+  | 'npn_bjt'
+  | 'nmos';
 
 export type AcWaveform = 'sine' | 'square' | 'triangle';
 
 export type OpAmpRegion = 'linear' | 'sat_pos' | 'sat_neg';
 
 export type ZenerState = 'blocking' | 'forward' | 'breakdown';
+
+export type BjtRegion = 'cutoff' | 'active' | 'saturation' | 'reverse_active';
+
+export type MosfetRegion = 'cutoff' | 'triode' | 'saturation';
+
+export interface BjtJunctionState {
+  vbe: number;
+  vbc: number;
+}
+
+export interface MosfetTerminalState {
+  vgs: number;
+  vds: number;
+}
 
 export type SimulationMode = 'dc' | 'transient';
 
@@ -259,6 +275,44 @@ export interface DcMotorComponent extends BaseComponent {
   loadTorque?: number;
 }
 
+export interface NpnBjtComponent extends BaseComponent {
+  type: 'npn_bjt';
+  terminals: {
+    collector: string;
+    base: string;
+    emitter: string;
+  };
+  /** Forward common-emitter current gain beta_F (default: 100). */
+  beta?: number;
+  /** Reverse current gain beta_R (default: 1). */
+  betaR?: number;
+  /** Saturation current I_S in Amps (default: 1e-14 A). */
+  is?: number;
+  /** Thermal voltage V_T in Volts (default: 0.02585 V at 300 K). */
+  vt?: number;
+  /** Forward Early voltage V_A in Volts (default: 100 V). */
+  vaf?: number;
+  /** Maximum rated power dissipation in Watts (default: 0.625 W, TO-92 class). */
+  maxPower?: number;
+}
+
+export interface NmosComponent extends BaseComponent {
+  type: 'nmos';
+  terminals: {
+    drain: string;
+    gate: string;
+    source: string;
+  };
+  /** Threshold voltage V_TH in Volts (default: 2.0 V). */
+  vth?: number;
+  /** Transconductance parameter K_n = mu_n * C_ox * W/L in A/V^2 (default: 0.02 A/V^2). */
+  kp?: number;
+  /** Channel-length modulation parameter lambda in V^-1 (default: 0.02 V^-1). */
+  lambda?: number;
+  /** Maximum rated power dissipation in Watts (default: 1.0 W). */
+  maxPower?: number;
+}
+
 export type CircuitComponent =
   | GroundComponent
   | DcSourceComponent
@@ -274,7 +328,9 @@ export type CircuitComponent =
   | OpAmpComponent
   | TransformerComponent
   | RelayComponent
-  | DcMotorComponent;
+  | DcMotorComponent
+  | NpnBjtComponent
+  | NmosComponent;
 
 export interface CircuitNode {
   id: string;
@@ -329,6 +385,10 @@ export interface SimulationState {
   relayStates: Record<string, boolean>;
   /** Electromechanical states for brushed DC motors keyed by component ID. */
   motorStates: Record<string, DcMotorState>;
+  /** Newton-Raphson junction voltages (V_BE, V_BC) for NPN BJTs keyed by component ID. */
+  bjtStates: Record<string, BjtJunctionState>;
+  /** Newton-Raphson terminal voltages (V_GS, V_DS) for N-MOSFETs keyed by component ID. */
+  mosfetStates: Record<string, MosfetTerminalState>;
 }
 
 export type FaultType =
@@ -400,6 +460,22 @@ export interface ComponentReadout {
   r2?: number;
   zenerState?: ZenerState;
   breakdownVoltage?: number;
+  bjtRegion?: BjtRegion;
+  vbe?: number;
+  vbc?: number;
+  vce?: number;
+  ib?: number;
+  ic?: number;
+  ie?: number;
+  mosfetRegion?: MosfetRegion;
+  vgs?: number;
+  vds?: number;
+  id?: number;
+  gm?: number;
+  gpi?: number;
+  go?: number;
+  gmu?: number;
+  gds?: number;
 }
 
 export interface SimulationResult {
