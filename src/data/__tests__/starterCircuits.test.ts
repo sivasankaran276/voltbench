@@ -3,7 +3,7 @@ import {
   getBreadboardLayout,
   getSchematicLayout,
 } from '../../components/Stage2D/circuitLayouts';
-import { runTransient, solveDC } from '../../engine';
+import { runAcBodeSweep, runTransient, solveDC } from '../../engine';
 import {
   STARTER_LAB_PRESETS,
   computeLab08SensorResistance,
@@ -11,9 +11,9 @@ import {
   getPresetById,
 } from '../starterCircuits';
 
-describe('All 8 VoltBench Lab Presets & Physics Verification', () => {
-  it('registers all 8 complete labs with synced 2D layouts and Lab Manual entries', () => {
-    expect(STARTER_LAB_PRESETS).toHaveLength(8);
+describe('All 10 VoltBench Lab Presets & Physics Verification', () => {
+  it('registers all 10 complete labs with synced 2D layouts and Lab Manual entries', () => {
+    expect(STARTER_LAB_PRESETS).toHaveLength(10);
     for (const preset of STARTER_LAB_PRESETS) {
       expect(preset.objectives.length).toBeGreaterThanOrEqual(2);
       expect(preset.formulas.length).toBeGreaterThanOrEqual(2);
@@ -235,5 +235,96 @@ describe('All 8 VoltBench Lab Presets & Physics Verification', () => {
     expect(hotAdc.count).toBe(4095);
     expect(hotAdc.rawBinary).toBe('111111111111');
     expect(hotAdc.clampActive).toBe(true);
+  });
+
+  it('Lab 09 CE NPN BJT Amplifier biases in active region, amplifies inverted AC, and rolls off at low frequency', () => {
+    const preset = getPresetById('lab09-bjt-ce-amp');
+    const circuit = preset.buildCircuit(preset.defaultPsu, preset.defaultFuncGen, false);
+    const dc = solveDC(circuit);
+    expect(dc.converged).toBe(true);
+    expect(dc.faults).toHaveLength(0);
+    const q = dc.components['Q1'];
+    expect(q.bjtRegion).toBe('active');
+    expect(q.vbe!).toBeGreaterThan(0.6);
+    expect(q.vbe!).toBeLessThan(0.8);
+    expect(q.ic!).toBeGreaterThan(0.0015);
+    expect(q.ic!).toBeLessThan(0.004);
+    expect(q.vce!).toBeGreaterThan(2.5);
+    expect(q.vce!).toBeLessThan(6.5);
+
+    // Transient AC amplification & 180° phase inversion at 1 kHz
+    const freq = preset.defaultFuncGen.frequency;
+    const dt = 1 / (freq * 80);
+    const results = runTransient(circuit, 6 / freq, dt);
+    const tail = results.slice(-80);
+    let maxVin = -Infinity;
+    let minVin = Infinity;
+    let maxVc = -Infinity;
+    let minVc = Infinity;
+    let vInAtMaxVc = 0;
+    for (const r of tail) {
+      expect(r.converged).toBe(true);
+      const vin = r.nodeVoltages['v_in'];
+      const vc = r.nodeVoltages['v_c'];
+      if (vin > maxVin) maxVin = vin;
+      if (vin < minVin) minVin = vin;
+      if (vc > maxVc) {
+        maxVc = vc;
+        vInAtMaxVc = vin;
+      }
+      if (vc < minVc) minVc = vc;
+    }
+    const vInPp = maxVin - minVin;
+    const vOutPp = maxVc - minVc;
+    expect(vOutPp / vInPp).toBeGreaterThan(3.5);
+    // Inverted: collector peaks when input is negative
+    expect(vInAtMaxVc).toBeLessThan(0);
+
+    // Bode midband gain & low-frequency C_in roll-off
+    const bode = runAcBodeSweep(circuit, {
+      startHz: 1,
+      stopHz: 100000,
+      pointsPerDecade: 20,
+      inputNode: preset.ch1Probe.posNode,
+      outputNode: preset.ch2Probe.posNode,
+    });
+    expect(bode.ok).toBe(true);
+    const lowPt = bode.points[0];
+    const midPt = bode.points.find((p) => p.frequencyHz >= 2000)!;
+    expect(midPt.magnitudeDb).toBeGreaterThan(10);
+    expect(lowPt.magnitudeDb).toBeLessThan(midPt.magnitudeDb - 6);
+  });
+
+  it('Lab 10 N-MOSFET Switch transitions cleanly across Cutoff → Saturation → Triode with zero faults', () => {
+    const preset = getPresetById('lab10-nmos-switch');
+
+    const cutoff = solveDC(
+      preset.buildCircuit(preset.defaultPsu, preset.defaultFuncGen, false, { lab10Vgs: 1.0 }),
+    );
+    expect(cutoff.converged).toBe(true);
+    expect(cutoff.faults).toHaveLength(0);
+    expect(cutoff.components['M1'].mosfetRegion).toBe('cutoff');
+    expect(Math.abs(cutoff.components['M1'].id ?? 0)).toBeLessThan(1e-5);
+    // Virtually zero current flows through LED1 during cutoff (< 10 µA)
+    expect(Math.abs(cutoff.components['LED1'].current)).toBeLessThan(1e-5);
+
+    const sat = solveDC(
+      preset.buildCircuit(preset.defaultPsu, preset.defaultFuncGen, false, { lab10Vgs: 3.0 }),
+    );
+    expect(sat.converged).toBe(true);
+    expect(sat.faults).toHaveLength(0);
+    expect(sat.components['M1'].mosfetRegion).toBe('saturation');
+    expect(sat.components['M1'].id!).toBeGreaterThan(0.005);
+    expect(sat.components['LED1'].conducting).toBe(true);
+
+    const triode = solveDC(
+      preset.buildCircuit(preset.defaultPsu, preset.defaultFuncGen, false, { lab10Vgs: 5.0 }),
+    );
+    expect(triode.converged).toBe(true);
+    expect(triode.faults).toHaveLength(0);
+    expect(triode.components['M1'].mosfetRegion).toBe('triode');
+    expect(triode.components['M1'].vds!).toBeLessThan(1.0);
+    expect(triode.components['LED1'].conducting).toBe(true);
+    expect(triode.components['LED1'].burnedOut).toBe(false);
   });
 });

@@ -6,7 +6,9 @@ import {
 } from '../../data/diyCircuits';
 import { STARTER_LAB_PRESETS, getPresetById } from '../../data/starterCircuits';
 import { runAcBodeSweep } from '../../engine/acSolver';
+import { solveDC } from '../../engine/mnaSolver';
 import type { ScopeMetrics } from '../../hooks/useSimulation';
+import { computeDcPlotData } from '../dcSweepRenderer';
 import {
   buildPrintableReportHtml,
   escapeCsvCell,
@@ -42,8 +44,8 @@ function assertTableHygiene(table: LabObservationTable, minRows = 5, maxRows = 7
 }
 
 describe('Headless Lab Observation Sweep Engine (labSweep.ts)', () => {
-  it('generates valid 5-7 row tables with Bench Measured & % Error columns for all 8 starter labs', () => {
-    expect(STARTER_LAB_PRESETS.length).toBe(8);
+  it('generates valid 5-7 row tables with Bench Measured & % Error columns for all 10 starter labs', () => {
+    expect(STARTER_LAB_PRESETS.length).toBe(10);
     for (const preset of STARTER_LAB_PRESETS) {
       const table = generateLabObservationTable({ preset });
       assertTableHygiene(table, 5, 7);
@@ -400,5 +402,87 @@ describe('CSV & Printable Report Exporters (labReportExport.ts)', () => {
     expect(html).toContain('Mag / Phase');
     expect(html).toContain('H(f) = CH2 / CH1');
     expect(html).toContain('fc (−3 dB):');
+  });
+
+  it('Lab 09 & Lab 10: generates valid headless sweeps, DC I–V plot data, and DC printable report HTML', () => {
+    const lab09 = getPresetById('lab09-bjt-ce-amp');
+    const t09 = generateLabObservationTable({ preset: lab09 });
+    assertTableHygiene(t09, 5, 7);
+    expect(t09.columns).toEqual([
+      'R_C',
+      'V_CE',
+      'I_C',
+      'Gain |Av|',
+      'Region',
+      'Bench Measured',
+      '% Error',
+    ]);
+    expect(t09.numericRows.some((r) => r.isActive === 1)).toBe(true);
+
+    const lab10 = getPresetById('lab10-nmos-switch');
+    const t10 = generateLabObservationTable({ preset: lab10 });
+    assertTableHygiene(t10, 5, 7);
+    expect(t10.columns).toEqual([
+      'V_GS',
+      'V_DS',
+      'I_D',
+      'P_D',
+      'Region',
+      'Bench Measured',
+      '% Error',
+    ]);
+    expect(t10.rows[0][4]).toBe('CUTOFF');
+    expect(t10.rows[t10.rows.length - 1][4]).toBe('TRIODE');
+
+    // DC Sweep plot data for Lab 09 & Lab 10
+    const c09 = lab09.buildCircuit(lab09.defaultPsu, lab09.defaultFuncGen, false);
+    const res09 = solveDC(c09);
+    const dc09 = computeDcPlotData(c09, res09, lab09.ch1Probe, lab09.ch2Probe, 'output_iv');
+    expect(dc09.ok).toBe(true);
+    expect(dc09.series).toHaveLength(4);
+    expect(dc09.qPoint).not.toBeNull();
+    expect(dc09.qPoint?.region).toBe('active');
+
+    const c10 = lab10.buildCircuit(lab10.defaultPsu, lab10.defaultFuncGen, false, { lab10Vgs: 3.0 });
+    const res10 = solveDC(c10);
+    const dc10Iv = computeDcPlotData(c10, res10, lab10.ch1Probe, lab10.ch2Probe, 'output_iv');
+    expect(dc10Iv.ok).toBe(true);
+    expect(dc10Iv.series).toHaveLength(4);
+    expect(dc10Iv.qPoint?.region).toBe('saturation');
+
+    const dc10Xfer = computeDcPlotData(c10, res10, lab10.ch1Probe, lab10.ch2Probe, 'transfer');
+    expect(dc10Xfer.ok).toBe(true);
+    expect(dc10Xfer.vthMarker).toBeCloseTo(2.0, 2);
+
+    const mockMetrics: ScopeMetrics = {
+      ch1Vpp: 0,
+      ch1Vdc: 3.0,
+      ch1Freq: 0,
+      ch2Vpp: 0,
+      ch2Vdc: res10.nodeVoltages['v_d'],
+      ch2Ripple: 0,
+      isClipping: false,
+      clipReason: null,
+    };
+    const html = buildPrintableReportHtml({
+      preset: lab10,
+      table: t10,
+      student: { name: 'Kiran', rollNo: '24EC09', batchDept: 'ECE' },
+      stageSvg: null,
+      dsoPng: {
+        dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        width: 800,
+        height: 280,
+        mode: 'dc',
+      },
+      ch1Label: lab10.ch1Probe.label,
+      ch2Label: lab10.ch2Probe.label,
+      metrics: mockMetrics,
+      dcPlotData: dc10Iv,
+      generatedAt: new Date('2026-12-25T10:00:00Z'),
+    });
+    expect(html).toContain('DC Sweep / I–V Characteristics');
+    expect(html).toContain('DC I–V');
+    expect(html).toContain('4 curves');
   });
 });

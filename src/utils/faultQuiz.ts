@@ -459,6 +459,102 @@ export function getFaultCandidatesForPreset(
     return candidates;
   }
 
+  if (presetId === 'lab09-bjt-ce-amp') {
+    if (compMap.has('R1')) {
+      candidates.push({
+        id: `${presetId}:R1:open`,
+        presetId,
+        componentId: 'R1',
+        kind: 'open_resistor',
+        title: 'Open Upper Bias Resistor (R1)',
+        explanation:
+          'R1 failed open (~100 MΩ), pulling base voltage V_B down to 0 V so Q1 enters cutoff and Collector output V_c pegs near +12 V with zero AC gain.',
+      });
+    }
+    if (compMap.has('R2')) {
+      candidates.push({
+        id: `${presetId}:R2:open`,
+        presetId,
+        componentId: 'R2',
+        kind: 'open_resistor',
+        title: 'Open Lower Bias Resistor (R2)',
+        explanation:
+          'R2 failed open (~100 MΩ), allowing R1 to flood the base with excessive current and driving Q1 into saturation with clipped, collapsed output swing.',
+      });
+    }
+    if (compMap.has('R_C')) {
+      candidates.push({
+        id: `${presetId}:R_C:driftlow`,
+        presetId,
+        componentId: 'R_C',
+        kind: 'drift_resistor_low',
+        title: 'Low / Shorted Collector Resistor (R_C)',
+        explanation:
+          'R_C dropped 10× below nominal (~270 Ω), collapsing AC voltage gain |A_v| ≈ R_C / (R_E + 1/g_m) and lifting DC V_c close to +12 V.',
+      });
+    }
+    if (compMap.has('C_in')) {
+      candidates.push({
+        id: `${presetId}:C_in:open`,
+        presetId,
+        componentId: 'C_in',
+        kind: 'open_capacitor',
+        title: 'Open Coupling Capacitor (C_in)',
+        explanation:
+          'C_in failed open-circuit: DC bias Q-point remains healthy, but AC input signal cannot reach the base so CH2 stays completely flat.',
+      });
+    }
+    return candidates;
+  }
+
+  if (presetId === 'lab10-nmos-switch') {
+    if (compMap.has('R_G')) {
+      candidates.push({
+        id: `${presetId}:R_G:open`,
+        presetId,
+        componentId: 'R_G',
+        kind: 'open_resistor',
+        title: 'Open Gate Resistor (R_G)',
+        explanation:
+          'R_G failed open (~100 MΩ), isolating the MOSFET gate from V_GS so M1 stays stuck in Cutoff with LED1 dark regardless of the V_GS slider.',
+      });
+    }
+    if (compMap.has('R_D')) {
+      candidates.push(
+        {
+          id: `${presetId}:R_D:open`,
+          presetId,
+          componentId: 'R_D',
+          kind: 'open_resistor',
+          title: 'Open Drain Load Resistor (R_D)',
+          explanation:
+            'R_D failed open (~100 MΩ), breaking the supply path to LED1 and the drain so I_D drops to ~0 mA and V_DS falls to 0 V.',
+        },
+        {
+          id: `${presetId}:R_D:driftlow`,
+          presetId,
+          componentId: 'R_D',
+          kind: 'drift_resistor_low',
+          title: 'Low-Drifted Load Resistor (R_D)',
+          explanation:
+            'R_D dropped 10× below nominal (~56 Ω), allowing excessive drain current that trips LED_OVERCURRENT when M1 turns ON.',
+        },
+      );
+    }
+    if (compMap.has('LED1')) {
+      candidates.push({
+        id: `${presetId}:LED1:reversed`,
+        presetId,
+        componentId: 'LED1',
+        kind: 'reversed_led',
+        title: 'Reversed Load LED (LED1)',
+        explanation:
+          'LED1 was installed backwards in the drain branch, blocking load current so I_D collapses to ~0 mA even when V_GS > V_TH.',
+      });
+    }
+    return candidates;
+  }
+
   // Generic fallback for any custom circuit
   for (const comp of baseCircuit.components) {
     if (comp.type === 'resistor') {

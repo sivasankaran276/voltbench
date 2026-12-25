@@ -30,6 +30,15 @@ export interface ComponentOverride {
   closed?: boolean;
   /** For transformers (e.g., Lab 06 turns ratio n = Ns / Np). */
   turnsRatio?: number;
+  /** For NPN BJTs. */
+  beta?: number;
+  vaf?: number;
+  /** For N-MOSFETs. */
+  vth?: number;
+  kp?: number;
+  lambda?: number;
+  /** Maximum rated power dissipation in Watts. */
+  maxPower?: number;
 }
 
 export interface SharedLabState {
@@ -39,6 +48,7 @@ export interface SharedLabState {
   componentOverrides: Record<string, ComponentOverride>;
   viewMode: ViewMode;
   lab08TempC: number;
+  lab10Vgs?: number;
   faultInjection?: boolean;
   diyCircuit?: DiyCircuitState;
 }
@@ -61,6 +71,8 @@ const VALID_COMPONENT_TYPES: readonly ComponentType[] = [
   'transformer',
   'relay',
   'dc_motor',
+  'npn_bjt',
+  'nmos',
 ];
 const VALID_ROTATIONS: readonly DiyRotation[] = [0, 90, 180, 270];
 const HASH_PREFIX = '#lab=';
@@ -104,6 +116,18 @@ function sanitizeOverrides(raw: unknown): Record<string, ComponentOverride> | un
     if (typeof entry.closed === 'boolean') clean.closed = entry.closed;
     const n = clampFinite(entry.turnsRatio, 0.1, 10);
     if (n !== undefined) clean.turnsRatio = n;
+    const beta = clampFinite(entry.beta, 1, 1000);
+    if (beta !== undefined) clean.beta = beta;
+    const vaf = clampFinite(entry.vaf, 10, 500);
+    if (vaf !== undefined) clean.vaf = vaf;
+    const vth = clampFinite(entry.vth, 0.1, 10);
+    if (vth !== undefined) clean.vth = vth;
+    const kp = clampFinite(entry.kp, 0.0001, 2);
+    if (kp !== undefined) clean.kp = kp;
+    const lambda = clampFinite(entry.lambda, 0, 0.5);
+    if (lambda !== undefined) clean.lambda = lambda;
+    const maxPower = clampFinite(entry.maxPower, 0.05, 50);
+    if (maxPower !== undefined) clean.maxPower = maxPower;
     if (Object.keys(clean).length > 0) {
       out[id] = clean;
     }
@@ -148,6 +172,18 @@ function sanitizeDiyParams(raw: unknown): DiyComponentParams {
   const vSatNeg = clampFinite(raw.vSatNeg, -30, -1);
   if (vSatNeg !== undefined) out.vSatNeg = vSatNeg;
   if (typeof raw.enabled === 'boolean') out.enabled = raw.enabled;
+  const beta = clampFinite(raw.beta, 1, 1000);
+  if (beta !== undefined) out.beta = beta;
+  const vaf = clampFinite(raw.vaf, 10, 500);
+  if (vaf !== undefined) out.vaf = vaf;
+  const vth = clampFinite(raw.vth, 0.1, 10);
+  if (vth !== undefined) out.vth = vth;
+  const kp = clampFinite(raw.kp, 0.0001, 2);
+  if (kp !== undefined) out.kp = kp;
+  const lambda = clampFinite(raw.lambda, 0, 0.5);
+  if (lambda !== undefined) out.lambda = lambda;
+  const maxPower = clampFinite(raw.maxPower, 0.05, 50);
+  if (maxPower !== undefined) out.maxPower = maxPower;
   return out;
 }
 
@@ -243,7 +279,11 @@ export function sanitizeDiyCircuit(raw: unknown): DiyCircuitState | undefined {
   }
 
   const starterId =
-    raw.starterId === 'blank' || raw.starterId === 'led-5v' || raw.starterId === 'zener-5v1' || raw.starterId === 'custom'
+    raw.starterId === 'blank' ||
+    raw.starterId === 'led-5v' ||
+    raw.starterId === 'zener-5v1' ||
+    raw.starterId === 'bjt-switch' ||
+    raw.starterId === 'custom'
       ? raw.starterId
       : 'custom';
 
@@ -285,6 +325,10 @@ export function encodeLabStateToHash(state: SharedLabState): string {
     compact.componentOverrides = state.componentOverrides;
   }
 
+  if (state.lab10Vgs !== undefined && Number.isFinite(state.lab10Vgs)) {
+    compact.lab10Vgs = Number(Math.min(Math.max(state.lab10Vgs, 0), 5).toFixed(2));
+  }
+
   if (state.faultInjection) {
     compact.faultInjection = true;
   }
@@ -322,6 +366,7 @@ export interface DecodedLabState {
   componentOverrides?: Record<string, ComponentOverride>;
   viewMode?: ViewMode;
   lab08TempC?: number;
+  lab10Vgs?: number;
   faultInjection?: boolean;
   diyCircuit?: DiyCircuitState;
 }
@@ -391,6 +436,11 @@ export function decodeLabStateFromHash(hash: string): DecodedLabState | null {
     const tempC = clampFinite(parsed.lab08TempC, 0, 100);
     if (tempC !== undefined) {
       result.lab08TempC = tempC;
+    }
+
+    const vgs = clampFinite(parsed.lab10Vgs, 0, 5);
+    if (vgs !== undefined) {
+      result.lab10Vgs = vgs;
     }
 
     if (typeof parsed.faultInjection === 'boolean') {

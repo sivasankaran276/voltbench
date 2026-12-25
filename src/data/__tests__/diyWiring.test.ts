@@ -490,3 +490,67 @@ describe('DIY Sandbox Wiring: T-Junctions, Duplicate Rejection & Safe Deletion',
     expect(screenToSvg(null, 100, 100)).toBeNull();
   });
 });
+
+describe('DIY Sandbox Wiring: Transistor Pins (0°/90°/180°/270°), BJT Starter & NMOS Build', () => {
+  it('computes exact world coordinates for npn_bjt (C/B/E) and nmos (D/G/S) across all 4 rotations', () => {
+    const cx = 400;
+    const cy = 260;
+    // Local: base/gate (-40,0), collector/drain (20,-40), emitter/source (20,40)
+    const expected: Record<
+      DiyRotation,
+      { p1: [number, number]; p2: [number, number]; p3: [number, number] }
+    > = {
+      0: { p1: [360, 260], p2: [420, 220], p3: [420, 300] },
+      90: { p1: [400, 220], p2: [440, 280], p3: [360, 280] },
+      180: { p1: [440, 260], p2: [380, 300], p3: [380, 220] },
+      270: { p1: [400, 300], p2: [360, 240], p3: [440, 240] },
+    };
+
+    for (const rot of [0, 90, 180, 270] as const) {
+      const q1 = makeComp('Q1', 'npn_bjt', cx, cy, rot);
+      expect([getPinWorldPosition(q1, 'base')!.x, getPinWorldPosition(q1, 'base')!.y]).toEqual(expected[rot].p1);
+      expect([getPinWorldPosition(q1, 'collector')!.x, getPinWorldPosition(q1, 'collector')!.y]).toEqual(expected[rot].p2);
+      expect([getPinWorldPosition(q1, 'emitter')!.x, getPinWorldPosition(q1, 'emitter')!.y]).toEqual(expected[rot].p3);
+
+      const m1 = makeComp('M1', 'nmos', cx, cy, rot);
+      expect([getPinWorldPosition(m1, 'gate')!.x, getPinWorldPosition(m1, 'gate')!.y]).toEqual(expected[rot].p1);
+      expect([getPinWorldPosition(m1, 'drain')!.x, getPinWorldPosition(m1, 'drain')!.y]).toEqual(expected[rot].p2);
+      expect([getPinWorldPosition(m1, 'source')!.x, getPinWorldPosition(m1, 'source')!.y]).toEqual(expected[rot].p3);
+    }
+  });
+
+  it('compiles and solves the BJT Switch Starter and a custom wired NMOS switch cleanly', () => {
+    const bjtStarter = getDiyStarterState('bjt-switch');
+    const bjtRes = solveDC(compileDiyCircuit(bjtStarter));
+    expect(bjtRes.converged).toBe(true);
+    expect(bjtRes.faults).toHaveLength(0);
+    expect(bjtRes.components['Q1'].bjtRegion).toBe('saturation');
+    expect(bjtRes.components['LED1'].conducting).toBe(true);
+
+    // Custom wired NMOS switch: VDD(5V) -> R_D(560Ω) -> M1.drain, V_G(4V) -> M1.gate, M1.source -> GND
+    let state = getDiyStarterState('blank');
+    const vdd = { ...createDiyComponent('dc_source', 200, 260, state.components), params: { voltage: 5, enabled: true } };
+    state = { ...state, components: [...state.components, vdd] };
+    const vg = { ...createDiyComponent('dc_source', 320, 320, state.components), params: { voltage: 4, enabled: true } };
+    state = { ...state, components: [...state.components, vg] };
+    const rd = { ...createDiyComponent('resistor', 420, 160, state.components), params: { resistance: 560, ratedPower: 0.5 } };
+    state = { ...state, components: [...state.components, rd] };
+    const m1 = { ...createDiyComponent('nmos', 500, 260, state.components), params: { vth: 2.0, kp: 0.02, lambda: 0.02, maxPower: 1.0 } };
+    state = { ...state, components: [...state.components, m1] };
+    const gnd = createDiyComponent('ground', 320, 420, state.components);
+    state = { ...state, components: [...state.components, gnd] };
+
+    state = addDiyWireToState(state, { kind: 'pin', componentId: vdd.id, pinId: 'pos' }, { kind: 'pin', componentId: rd.id, pinId: 'a' }).state;
+    state = addDiyWireToState(state, { kind: 'pin', componentId: rd.id, pinId: 'b' }, { kind: 'pin', componentId: m1.id, pinId: 'drain' }).state;
+    state = addDiyWireToState(state, { kind: 'pin', componentId: vg.id, pinId: 'pos' }, { kind: 'pin', componentId: m1.id, pinId: 'gate' }).state;
+    state = addDiyWireToState(state, { kind: 'pin', componentId: m1.id, pinId: 'source' }, { kind: 'pin', componentId: gnd.id, pinId: 'gnd' }).state;
+    state = addDiyWireToState(state, { kind: 'pin', componentId: vdd.id, pinId: 'neg' }, { kind: 'pin', componentId: gnd.id, pinId: 'gnd' }).state;
+    state = addDiyWireToState(state, { kind: 'pin', componentId: vg.id, pinId: 'neg' }, { kind: 'pin', componentId: gnd.id, pinId: 'gnd' }).state;
+
+    const nmosRes = solveDC(compileDiyCircuit(state));
+    expect(nmosRes.converged).toBe(true);
+    expect(nmosRes.faults).toHaveLength(0);
+    expect(nmosRes.components['M1'].mosfetRegion).toBe('triode');
+    expect(nmosRes.components['M1'].id!).toBeGreaterThan(0.008);
+  });
+});

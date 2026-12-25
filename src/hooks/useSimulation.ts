@@ -17,6 +17,8 @@ import {
   getBodeSpanById,
 } from '../utils/bodeRenderer';
 import type { BodeSpanId } from '../utils/bodeRenderer';
+import { computeDcPlotData } from '../utils/dcSweepRenderer';
+import type { DcPlotData, DcPlotMode } from '../utils/dcSweepRenderer';
 import {
   DIY_PRESET_ID,
   DIY_SANDBOX_PRESET,
@@ -41,6 +43,7 @@ import type {
 } from '../data/diyCircuits';
 import {
   DEFAULT_LAB08_TEMP_C,
+  DEFAULT_LAB10_VGS,
   STARTER_LAB_PRESETS,
   getPresetById,
 } from '../data/starterCircuits';
@@ -65,7 +68,7 @@ import type { ComponentOverride, ViewMode } from '../utils/shareUrl';
 
 export type { ComponentOverride, ViewMode };
 export type { FaultQuizState, FaultScenario };
-export type ScopeMode = 'time' | 'xy' | 'fft' | 'bode';
+export type ScopeMode = 'time' | 'xy' | 'fft' | 'bode' | 'dc';
 
 function buildBodeCircuitSignature(
   circuit: Circuit,
@@ -134,10 +137,27 @@ function buildBodeCircuitSignature(
       case 'dc_motor':
         parts.push(`m:${c.id}:${c.terminals.pos}:${c.terminals.neg}:${c.ra ?? ''}:${c.la ?? ''}:${c.ke ?? ''}:${c.kt ?? ''}:${c.inertia ?? ''}:${c.damping ?? ''}:${c.loadTorque ?? ''}`);
         break;
+      case 'npn_bjt':
+        parts.push(`bjt:${c.id}:${c.terminals.collector}:${c.terminals.base}:${c.terminals.emitter}:${c.beta ?? ''}:${c.betaR ?? ''}:${c.is ?? ''}:${c.vt ?? ''}:${c.vaf ?? ''}:${c.maxPower ?? ''}`);
+        break;
+      case 'nmos':
+        parts.push(`nmos:${c.id}:${c.terminals.drain}:${c.terminals.gate}:${c.terminals.source}:${c.vth ?? ''}:${c.kp ?? ''}:${c.lambda ?? ''}:${c.maxPower ?? ''}`);
+        break;
     }
   }
 
   return parts.join('|');
+}
+
+function buildDcCircuitSignature(
+  circuit: Circuit,
+  ch1Probe: ScopeProbeDef,
+  ch2Probe: ScopeProbeDef,
+  dcPlotMode: DcPlotMode,
+  lab08TempC: number,
+  lab10Vgs: number,
+): string {
+  return `${buildBodeCircuitSignature(circuit, ch1Probe, ch2Probe, DEFAULT_BODE_SPAN_ID)}|dcm:${dcPlotMode}|t8:${lab08TempC}|v10:${lab10Vgs}`;
 }
 
 export const DSO_BUFFER_CAPACITY = 2048;
@@ -231,6 +251,19 @@ function applyComponentOverrides(
           turnsRatio,
           label: `${comp.id} (n=${turnsRatio.toFixed(2)})`,
         };
+      }
+      if (comp.type === 'npn_bjt') {
+        const beta = ov.beta !== undefined ? Math.min(Math.max(ov.beta, 1), 1000) : comp.beta;
+        const vaf = ov.vaf !== undefined ? Math.min(Math.max(ov.vaf, 10), 500) : comp.vaf;
+        const maxPower = ov.maxPower !== undefined ? Math.min(Math.max(ov.maxPower, 0.05), 50) : comp.maxPower;
+        return { ...comp, beta, vaf, maxPower };
+      }
+      if (comp.type === 'nmos') {
+        const vth = ov.vth !== undefined ? Math.min(Math.max(ov.vth, 0.1), 10) : comp.vth;
+        const kp = ov.kp !== undefined ? Math.min(Math.max(ov.kp, 0.0001), 2) : comp.kp;
+        const lambda = ov.lambda !== undefined ? Math.min(Math.max(ov.lambda, 0), 0.5) : comp.lambda;
+        const maxPower = ov.maxPower !== undefined ? Math.min(Math.max(ov.maxPower, 0.05), 50) : comp.maxPower;
+        return { ...comp, vth, kp, lambda, maxPower };
       }
       return comp;
     });
@@ -551,9 +584,10 @@ function buildSolverCircuit(
   funcGen: FunctionGenSettings,
   overrides: Record<string, ComponentOverride>,
   lab08TempC: number,
+  lab10Vgs: number,
   faultScenario: FaultScenario | null,
 ): Circuit {
-  const base = preset.buildCircuit(psu, funcGen, false, { lab08TempC });
+  const base = preset.buildCircuit(psu, funcGen, false, { lab08TempC, lab10Vgs });
   const withOverrides = applyComponentOverrides(base, overrides, false);
   return applyFaultScenario(withOverrides, faultScenario);
 }
@@ -601,11 +635,13 @@ export function useSimulation() {
   );
 
   const initialLab08TempC = initialHash?.lab08TempC ?? DEFAULT_LAB08_TEMP_C;
+  const initialLab10Vgs = initialHash?.lab10Vgs ?? DEFAULT_LAB10_VGS;
 
   const initialFaultState = useMemo<FaultQuizState>(() => {
     if (initialIsDiy || !initialHash?.faultInjection) return INITIAL_FAULT_QUIZ_STATE;
     const base = initialPreset.buildCircuit(initialPsu, initialFuncGen, false, {
       lab08TempC: initialLab08TempC,
+      lab10Vgs: initialLab10Vgs,
     });
     const scenario = pickRandomFault(initialPreset.id, base);
     if (!scenario) return INITIAL_FAULT_QUIZ_STATE;
@@ -619,7 +655,7 @@ export function useSimulation() {
       totalQuestions: 1,
       lastWrongComponentId: null,
     };
-  }, [initialFuncGen, initialHash, initialIsDiy, initialLab08TempC, initialPreset, initialPsu]);
+  }, [initialFuncGen, initialHash, initialIsDiy, initialLab08TempC, initialLab10Vgs, initialPreset, initialPsu]);
 
   const [presetId, setPresetId] = useState<string>(initialPreset.id);
   const [diyState, setDiyState] = useState<DiyCircuitState>(initialDiyState);
@@ -634,6 +670,7 @@ export function useSimulation() {
   const [speed, setSpeed] = useState<number>(0.45);
   const [faultQuiz, setFaultQuiz] = useState<FaultQuizState>(initialFaultState);
   const [lab08TempC, setLab08TempCState] = useState<number>(initialLab08TempC);
+  const [lab10Vgs, setLab10VgsState] = useState<number>(initialLab10Vgs);
 
   const [psu, setPsuState] = useState<BenchPsuSettings>(initialPsu);
   const [funcGen, setFuncGenState] = useState<FunctionGenSettings>(initialFuncGen);
@@ -644,6 +681,8 @@ export function useSimulation() {
   const [scopeMode, setScopeMode] = useState<ScopeMode>('time');
   const [bodeSpanId, setBodeSpanId] = useState<BodeSpanId>(DEFAULT_BODE_SPAN_ID);
   const [bodeResult, setBodeResult] = useState<AcBodeResult | null>(null);
+  const [dcPlotMode, setDcPlotMode] = useState<DcPlotMode>('output_iv');
+  const [dcPlotData, setDcPlotData] = useState<DcPlotData | null>(null);
 
   const [componentOverrides, setComponentOverrides] =
     useState<Record<string, ComponentOverride>>(initialOverrides);
@@ -667,8 +706,8 @@ export function useSimulation() {
     () =>
       isDiyMode
         ? compileDiyCircuit(diyState)
-        : activePreset.buildCircuit(psu, funcGen, false, { lab08TempC }),
-    [activePreset, diyState, funcGen, isDiyMode, lab08TempC, psu],
+        : activePreset.buildCircuit(psu, funcGen, false, { lab08TempC, lab10Vgs }),
+    [activePreset, diyState, funcGen, isDiyMode, lab08TempC, lab10Vgs, psu],
   );
 
   /**
@@ -700,6 +739,7 @@ export function useSimulation() {
           initialFuncGen,
           initialOverrides,
           initialLab08TempC,
+          initialLab10Vgs,
           initialFaultState.active ? initialFaultState.scenario : null,
         );
     const initCh1 = initialIsDiy
@@ -728,6 +768,7 @@ export function useSimulation() {
   const voltsPerDivRef = useRef<number>(voltsPerDiv);
   const overridesRef = useRef<Record<string, ComponentOverride>>(componentOverrides);
   const lab08TempRef = useRef<number>(lab08TempC);
+  const lab10VgsRef = useRef<number>(lab10Vgs);
   const faultScenarioRef = useRef<FaultScenario | null>(activeFaultScenario);
   const ch1ProbeRef = useRef<ScopeProbeDef>(ch1Probe);
   const ch2ProbeRef = useRef<ScopeProbeDef>(ch2Probe);
@@ -739,6 +780,11 @@ export function useSimulation() {
   const bodePrevTriggerRef = useRef<{ mode: ScopeMode; spanId: BodeSpanId; presetId: string }>({
     mode: 'time',
     spanId: DEFAULT_BODE_SPAN_ID,
+    presetId: initialPreset.id,
+  });
+  const dcPrevTriggerRef = useRef<{ mode: ScopeMode; dcPlotMode: DcPlotMode; presetId: string }>({
+    mode: 'time',
+    dcPlotMode: 'output_iv',
     presetId: initialPreset.id,
   });
 
@@ -787,6 +833,46 @@ export function useSimulation() {
     return () => window.clearTimeout(timer);
   }, [bodeSignature, bodeSpanId, presetId, scopeMode]);
 
+  const dcSignature = useMemo(
+    () => buildDcCircuitSignature(activeCircuit, ch1Probe, ch2Probe, dcPlotMode, lab08TempC, lab10Vgs),
+    [activeCircuit, ch1Probe, ch2Probe, dcPlotMode, lab08TempC, lab10Vgs],
+  );
+
+  // Run DC Sweep / I–V Curve Tracer strictly outside the 60fps transient MNA loop.
+  useEffect(() => {
+    if (scopeMode !== 'dc') {
+      dcPrevTriggerRef.current = {
+        mode: scopeMode,
+        dcPlotMode,
+        presetId,
+      };
+      return;
+    }
+
+    const prev = dcPrevTriggerRef.current;
+    const isDiscreteSwitch =
+      prev.mode !== 'dc' || prev.dcPlotMode !== dcPlotMode || prev.presetId !== presetId;
+    dcPrevTriggerRef.current = {
+      mode: scopeMode,
+      dcPlotMode,
+      presetId,
+    };
+
+    const delayMs = isDiscreteSwitch ? 0 : 50;
+    const timer = window.setTimeout(() => {
+      const nextDc = computeDcPlotData(
+        circuitRef.current,
+        latestResultRef.current,
+        ch1ProbeRef.current,
+        ch2ProbeRef.current,
+        dcPlotMode,
+      );
+      setDcPlotData(nextDc);
+    }, delayMs);
+
+    return () => window.clearTimeout(timer);
+  }, [dcPlotMode, dcSignature, presetId, scopeMode]);
+
   useEffect(() => {
     circuitRef.current = activeCircuit;
     presetRef.current = activePreset;
@@ -796,6 +882,7 @@ export function useSimulation() {
     voltsPerDivRef.current = voltsPerDiv;
     overridesRef.current = componentOverrides;
     lab08TempRef.current = lab08TempC;
+    lab10VgsRef.current = lab10Vgs;
     faultScenarioRef.current = activeFaultScenario;
     ch1ProbeRef.current = ch1Probe;
     ch2ProbeRef.current = ch2Probe;
@@ -810,6 +897,7 @@ export function useSimulation() {
     diyState,
     funcGen,
     lab08TempC,
+    lab10Vgs,
     psu,
     speed,
     voltsPerDiv,
@@ -1001,6 +1089,8 @@ export function useSimulation() {
       overridesRef.current = {};
       setLab08TempCState(DEFAULT_LAB08_TEMP_C);
       lab08TempRef.current = DEFAULT_LAB08_TEMP_C;
+      setLab10VgsState(DEFAULT_LAB10_VGS);
+      lab10VgsRef.current = DEFAULT_LAB10_VGS;
       setCh1Probe(nextPreset.ch1Probe);
       setCh2Probe(nextPreset.ch2Probe);
       setVoltsPerDiv(nextPreset.defaultVoltsPerDiv);
@@ -1011,7 +1101,7 @@ export function useSimulation() {
         nextPreset.defaultPsu,
         nextPreset.defaultFuncGen,
         false,
-        { lab08TempC: DEFAULT_LAB08_TEMP_C },
+        { lab08TempC: DEFAULT_LAB08_TEMP_C, lab10Vgs: DEFAULT_LAB10_VGS },
       );
       const nextSnap = prewarmSimulation(
         nextCircuit,
@@ -1051,6 +1141,7 @@ export function useSimulation() {
           funcGenRef.current,
           overridesRef.current,
           lab08TempRef.current,
+          lab10VgsRef.current,
           faultScenarioRef.current,
         );
         refreshIfPaused(nextCircuit, activePreset, next, funcGenRef.current);
@@ -1070,6 +1161,7 @@ export function useSimulation() {
           next,
           overridesRef.current,
           lab08TempRef.current,
+          lab10VgsRef.current,
           faultScenarioRef.current,
         );
         refreshIfPaused(nextCircuit, activePreset, psuRef.current, next);
@@ -1089,6 +1181,29 @@ export function useSimulation() {
         psuRef.current,
         funcGenRef.current,
         overridesRef.current,
+        clamped,
+        lab10VgsRef.current,
+        faultScenarioRef.current,
+      );
+      refreshIfPaused(nextCircuit, activePreset, psuRef.current, funcGenRef.current);
+    },
+    [activePreset, refreshIfPaused],
+  );
+
+  const setLab10Vgs = useCallback(
+    (nextVgs: number) => {
+      const clamped = Math.min(
+        Math.max(Number.isFinite(nextVgs) ? nextVgs : DEFAULT_LAB10_VGS, 0),
+        5,
+      );
+      setLab10VgsState(clamped);
+      lab10VgsRef.current = clamped;
+      const nextCircuit = buildSolverCircuit(
+        activePreset,
+        psuRef.current,
+        funcGenRef.current,
+        overridesRef.current,
+        lab08TempRef.current,
         clamped,
         faultScenarioRef.current,
       );
@@ -1119,6 +1234,7 @@ export function useSimulation() {
           funcGenRef.current,
           {},
           lab08TempRef.current,
+          lab10VgsRef.current,
           null,
         );
         const snap = prewarmSimulation(
@@ -1134,6 +1250,7 @@ export function useSimulation() {
 
       const base = activePreset.buildCircuit(psuRef.current, funcGenRef.current, false, {
         lab08TempC: lab08TempRef.current,
+        lab10Vgs: lab10VgsRef.current,
       });
       const scenario = pickRandomFault(activePreset.id, base);
       faultScenarioRef.current = scenario;
@@ -1249,6 +1366,7 @@ export function useSimulation() {
           funcGenRef.current,
           next,
           lab08TempRef.current,
+          lab10VgsRef.current,
           faultScenarioRef.current,
         );
         refreshIfPaused(nextCircuit, activePreset, psuRef.current, funcGenRef.current);
@@ -1271,6 +1389,7 @@ export function useSimulation() {
           funcGenRef.current,
           next,
           lab08TempRef.current,
+          lab10VgsRef.current,
           faultScenarioRef.current,
         );
         refreshIfPaused(nextCircuit, activePreset, psuRef.current, funcGenRef.current);
@@ -1587,6 +1706,7 @@ export function useSimulation() {
       componentOverrides,
       viewMode,
       lab08TempC,
+      lab10Vgs,
       faultInjection,
       ...(presetId === DIY_PRESET_ID
         ? {
@@ -1611,7 +1731,7 @@ export function useSimulation() {
       // Clipboard may be unavailable in non-HTTPS contexts; URL hash is still updated
     }
     return url;
-  }, [componentOverrides, faultInjection, funcGen, lab08TempC, presetId, psu, viewMode]);
+  }, [componentOverrides, faultInjection, funcGen, lab08TempC, lab10Vgs, presetId, psu, viewMode]);
 
   return {
     presets: STARTER_LAB_PRESETS,
@@ -1659,6 +1779,8 @@ export function useSimulation() {
     nextRandomFault,
     lab08TempC,
     setLab08TempC,
+    lab10Vgs,
+    setLab10Vgs,
     psu,
     updatePsu,
     funcGen,
@@ -1675,6 +1797,9 @@ export function useSimulation() {
     bodeSpanId,
     setBodeSpanId,
     bodeResult: scopeMode === 'bode' ? bodeResult : null,
+    dcPlotMode,
+    setDcPlotMode,
+    dcPlotData: scopeMode === 'dc' ? dcPlotData : null,
     dsoBufferRef,
     latestResultRef,
     snapshot,

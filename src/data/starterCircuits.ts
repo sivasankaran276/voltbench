@@ -34,6 +34,8 @@ export interface ScopeProbeDef {
 export interface BuildCircuitOptions {
   /** Simulated temperature in °C (0 - 100) used by Lab 08 sensor bridge. */
   lab08TempC?: number;
+  /** Gate-source drive voltage V_GS in Volts (0.0 - 5.0) used by Lab 10 N-MOSFET switch. */
+  lab10Vgs?: number;
 }
 
 export interface LabFormula {
@@ -71,6 +73,8 @@ export interface LabPreset {
   hasSensorAdcHud?: boolean;
   /** Whether Lab 07 inline Relay Coil Switch control bar should be shown. */
   hasRelaySwitchControl?: boolean;
+  /** Whether Lab 10 inline MOSFET Gate Voltage V_GS slider & region HUD should be shown. */
+  hasMosfetGateControl?: boolean;
   buildCircuit: (
     psu: BenchPsuSettings,
     funcGen: FunctionGenSettings,
@@ -80,6 +84,7 @@ export interface LabPreset {
 }
 
 export const DEFAULT_LAB08_TEMP_C = 45;
+export const DEFAULT_LAB10_VGS = 3.0;
 
 /**
  * Computes Lab 08 PTC/RTD temperature sensor resistance (1.00 kΩ at 0°C -> 1.40 kΩ at 100°C).
@@ -1074,6 +1079,281 @@ export const STARTER_LAB_PRESETS: readonly LabPreset[] = [
             terminals: { anode: 'v_adc', cathode: 'v_clamp_ref' },
             vf: 0.7,
             ron: 0.1,
+          },
+        ],
+      };
+    },
+  },
+
+  // ==========================================================================
+  // LAB 09: COMMON-EMITTER NPN BJT AMPLIFIER
+  // ==========================================================================
+  {
+    id: 'lab09-bjt-ce-amp',
+    code: 'Lab 09',
+    name: 'Lab 09: Common-Emitter NPN BJT Amplifier',
+    shortName: 'Lab 09: CE NPN BJT Amplifier',
+    description:
+      'A voltage-divider biased 2N2222 NPN Common-Emitter amplifier (V_CC = 12 V, R1 = 47 kΩ, R2 = 10 kΩ, R_C = 2.7 kΩ, R_E = 470 Ω, C_in = 0.22 µF) driven by the Function Generator. Demonstrates DC Q-point biasing, 180° inverted voltage gain, coupling capacitor roll-off, and output I_C–V_CE curves.',
+    objectives: [
+      'Verify the DC bias Q-point (V_B ≈ 2.1 V, V_BE ≈ 0.65–0.70 V, I_C ≈ 2.4–2.9 mA, V_CE ≈ 3–5 V) keeping Q1 in the forward-active region.',
+      'Observe the inverted amplified sine wave on CH2 (Collector V_c) relative to CH1 (Input V_in) and compare measured |A_v| ≈ R_C / (R_E + 1/g_m).',
+      'Open the DC tab to view the nested 4-curve I_C–V_CE family with the live Q-point crosshair, and open Bode to inspect midband gain and low-frequency C_in roll-off.',
+    ],
+    formulas: [
+      { label: 'DC Bias Divider', expression: 'V_B ≈ V_CC · R2 / (R1 + R2),   I_C ≈ (V_B − 0.7 V) / R_E' },
+      { label: 'CE Voltage Gain', expression: 'A_v ≈ −R_C / (R_E + 1/g_m)   (bypassed R_E: A_v ≈ −g_m · R_C)' },
+      { label: 'Input Roll-Off', expression: 'f_L = 1 / (2π · C_in · R_in)   where R_in ≈ R1 ∥ R2 ∥ β(r_π/β + R_E)' },
+    ],
+    vivaQuestions: [
+      {
+        question: 'Why does the Collector output V_c invert 180° out of phase with the Base input V_in?',
+        answer:
+          'When V_in rises, V_BE and I_B rise, causing I_C to increase. A larger I_C drops more voltage across R_C (V_c = V_CC − I_C·R_C), pulling the Collector voltage downward.',
+      },
+      {
+        question: 'What is the role of the emitter resistor R_E in a voltage-divider biased CE stage?',
+        answer:
+          'R_E provides DC negative feedback (emitter degeneration) that stabilizes the Q-point against β and temperature variations while trading some midband voltage gain for improved linearity and input impedance.',
+      },
+      {
+        question: 'Why is an AC coupling capacitor C_in placed between the Function Generator and the Base?',
+        answer:
+          'C_in blocks DC so the Function Generator (0 V DC offset) cannot short out the voltage-divider bias voltage V_B, while passing AC signals above the low-frequency cutoff f_L.',
+      },
+    ],
+    theoryBullets: [
+      'Voltage divider R1 (47 kΩ) / R2 (10 kΩ) biases Q1 (2N2222) cleanly into the forward-active region with V_BE ≈ 0.68 V and I_C ≈ 2.6 mA.',
+      'CH1 (V_in, 0.8 Vpp @ 1 kHz) produces an inverted, amplified sine wave on CH2 (V_c) centered around the DC collector bias voltage.',
+      'Switch to DC tab for the 4-curve I_C vs V_CE family with live Q-point crosshair, or switch to Bode to observe midband gain and C_in low-frequency roll-off.',
+    ],
+    faultHint:
+      'Toggle Fault Injection to diagnose an open bias resistor R1 (pushes Q1 into cutoff), open R2 (drives Q1 into saturation), shorted/low R_C, or open C_in.',
+    usesPsu: true,
+    usesFuncGen: true,
+    defaultPsu: { voltage: 12.0, currentLimit: 0.5, enabled: true },
+    defaultFuncGen: {
+      waveform: 'sine',
+      frequency: 1000,
+      amplitudeVpp: 0.8,
+      enabled: true,
+    },
+    defaultVoltsPerDiv: 5,
+    defaultTimePerDiv: 0.0005,
+    ch1Probe: { label: 'AC Input (Vin)', posNode: 'v_in' },
+    ch2Probe: { label: 'Collector Output (Vc)', posNode: 'v_c' },
+    buildCircuit: (psu, funcGen, faultInjected) => ({
+      id: 'lab09-bjt-ce-amp',
+      name: 'Lab 09: Common-Emitter NPN BJT Amplifier',
+      nodes: [
+        { id: 'gnd', label: 'GND', isGround: true },
+        { id: 'vcc', label: '+12V Rail' },
+        { id: 'v_in', label: 'TP1 (Vin)' },
+        { id: 'v_b', label: 'Base (Vb)' },
+        { id: 'v_c', label: 'TP2 (Vc)' },
+        { id: 'v_e', label: 'Emitter (Ve)' },
+      ],
+      components: [
+        { id: 'GND', type: 'ground', terminals: { gnd: 'gnd' } },
+        {
+          id: 'V_PSU',
+          type: 'dc_source',
+          label: 'Bench PSU',
+          terminals: { pos: 'vcc', neg: 'gnd' },
+          voltage: psu.voltage,
+          currentLimit: psu.currentLimit,
+          enabled: psu.enabled,
+        },
+        {
+          id: 'V_AC',
+          type: 'ac_source',
+          label: 'V_AC',
+          terminals: { pos: 'v_in', neg: 'gnd' },
+          waveform: funcGen.waveform,
+          amplitude: funcGen.amplitudeVpp / 2,
+          frequency: funcGen.frequency,
+          enabled: funcGen.enabled,
+        },
+        {
+          id: 'C_in',
+          type: 'capacitor',
+          label: 'C_in (0.22µF)',
+          terminals: { a: 'v_in', b: 'v_b' },
+          capacitance: 0.22e-6,
+          initialVoltage: 0,
+        },
+        {
+          id: 'R1',
+          type: 'resistor',
+          label: faultInjected ? 'R1 (100MΩ)' : 'R1 (47kΩ)',
+          terminals: { a: 'vcc', b: 'v_b' },
+          resistance: faultInjected ? 1e8 : 47000,
+          ratedPower: 0.25,
+        },
+        {
+          id: 'R2',
+          type: 'resistor',
+          label: 'R2 (10kΩ)',
+          terminals: { a: 'v_b', b: 'gnd' },
+          resistance: 10000,
+          ratedPower: 0.25,
+        },
+        {
+          id: 'R_C',
+          type: 'resistor',
+          label: 'R_C (2.7kΩ)',
+          terminals: { a: 'vcc', b: 'v_c' },
+          resistance: 2700,
+          ratedPower: 0.25,
+        },
+        {
+          id: 'R_E',
+          type: 'resistor',
+          label: 'R_E (470Ω)',
+          terminals: { a: 'v_e', b: 'gnd' },
+          resistance: 470,
+          ratedPower: 0.25,
+        },
+        {
+          id: 'Q1',
+          type: 'npn_bjt',
+          label: 'Q1 (2N2222)',
+          terminals: { collector: 'v_c', base: 'v_b', emitter: 'v_e' },
+          beta: 100,
+          betaR: 1,
+          is: 1e-14,
+          vt: 0.02585,
+          vaf: 100,
+          maxPower: 0.625,
+        },
+      ],
+    }),
+  },
+
+  // ==========================================================================
+  // LAB 10: N-MOSFET SWITCH & I–V CHARACTERISTICS
+  // ==========================================================================
+  {
+    id: 'lab10-nmos-switch',
+    code: 'Lab 10',
+    name: 'Lab 10: N-MOSFET Switch & I–V Characteristics',
+    shortName: 'Lab 10: N-MOSFET Switch & I–V',
+    description:
+      'An enhancement-mode 2N7000 N-MOSFET (V_TH = 2.0 V, K_n = 20 mA/V²) switching a 560 Ω load resistor and cyan indicator LED from a 12 V supply. Sweep the inline Gate Voltage V_GS slider (0.0–5.0 V) to drive live Cutoff → Saturation → Triode transitions while watching the moving Q-point on the DC I–V family.',
+    objectives: [
+      'Hold V_GS below V_TH (2.0 V) to verify Cutoff (I_D ≈ 0 mA, LED1 OFF, V_DS ≈ V_DD).',
+      'Sweep V_GS past 2.0 V (e.g., 3.0 V) to enter Saturation and then toward 5.0 V to enter Triode (ohmic switch ON, low V_DS, LED1 bright).',
+      'Switch to the DC tab and toggle Output I–V vs. Transfer (with vertical V_TH marker) while dragging V_GS to watch the live Q-point glide across the curves.',
+    ],
+    formulas: [
+      { label: 'Cutoff (V_GS < V_TH)', expression: 'I_D = 0 A   (V_DS = V_DD, open switch)' },
+      { label: 'Triode (V_DS < V_ov)', expression: 'I_D = K_n · [(V_GS − V_TH)·V_DS − ½·V_DS²] · (1 + λ·V_DS)' },
+      { label: 'Saturation (V_DS ≥ V_ov)', expression: 'I_D = ½ · K_n · (V_GS − V_TH)² · (1 + λ·V_DS)' },
+    ],
+    vivaQuestions: [
+      {
+        question: 'Why does an N-MOSFET draw virtually zero steady-state DC gate current compared to an NPN BJT?',
+        answer:
+          'The MOSFET gate is electrically insulated from the channel by a thin silicon-dioxide (SiO₂) dielectric layer, forming a high-impedance capacitor instead of a forward-biased PN junction.',
+      },
+      {
+        question: 'What condition separates the MOSFET Triode (ohmic) region from Saturation?',
+        answer:
+          'Let overdrive V_ov = V_GS − V_TH. When V_DS < V_ov the channel conducts continuously (Triode/linear region, ideal for switching ON); when V_DS ≥ V_ov the channel pinches off near the drain (Saturation, constant-current region).',
+      },
+      {
+        question: 'Why is a small gate resistor R_G (100 Ω) typically placed in series with the MOSFET gate?',
+        answer:
+          'R_G limits peak inrush charging current into the gate capacitance C_gs and damps parasitic LC ringing during fast switching edges.',
+      },
+    ],
+    theoryBullets: [
+      'Drag the inline V_GS slider (0.0–5.0 V) to watch M1 (2N7000) transition live through Cutoff (< 2.0 V) → Saturation (≈ 3.0 V) → Triode (5.0 V).',
+      'At V_GS = 5.0 V, the channel turns fully ON as a low-resistance switch, dropping V_DS well below 1 V and illuminating cyan LED1 safely (~17 mA).',
+      'Open the DC tab to inspect the nested 4-curve I_D–V_DS family and the I_D–V_GS transfer curve with a vertical V_TH = 2.0 V marker and live Q-point.',
+    ],
+    faultHint:
+      'Toggle Fault Injection to diagnose an open gate resistor R_G (stuck in cutoff), open drain resistor R_D, reversed LED1, or low/shorted R_D causing LED overcurrent.',
+    usesPsu: true,
+    usesFuncGen: false,
+    hasMosfetGateControl: true,
+    defaultPsu: { voltage: 12.0, currentLimit: 0.5, enabled: true },
+    defaultFuncGen: {
+      waveform: 'sine',
+      frequency: 100,
+      amplitudeVpp: 5.0,
+      enabled: false,
+    },
+    defaultVoltsPerDiv: 2,
+    defaultTimePerDiv: 0.005,
+    ch1Probe: { label: 'Gate Drive (V_GS)', posNode: 'v_gate' },
+    ch2Probe: { label: 'Drain Voltage (V_DS)', posNode: 'v_d' },
+    buildCircuit: (psu, _funcGen, faultInjected, options) => {
+      const vgs = options?.lab10Vgs ?? DEFAULT_LAB10_VGS;
+      return {
+        id: 'lab10-nmos-switch',
+        name: 'Lab 10: N-MOSFET Switch & I–V Characteristics',
+        nodes: [
+          { id: 'gnd', label: 'GND', isGround: true },
+          { id: 'vdd', label: '+VDD Rail' },
+          { id: 'v_gate', label: 'TP1 (V_GS)' },
+          { id: 'v_g', label: 'Gate (Vg)' },
+          { id: 'v_led_a', label: 'R_D / LED' },
+          { id: 'v_d', label: 'TP2 (V_DS)' },
+        ],
+        components: [
+          { id: 'GND', type: 'ground', terminals: { gnd: 'gnd' } },
+          {
+            id: 'V_PSU',
+            type: 'dc_source',
+            label: 'Bench PSU',
+            terminals: { pos: 'vdd', neg: 'gnd' },
+            voltage: psu.voltage,
+            currentLimit: psu.currentLimit,
+            enabled: psu.enabled,
+          },
+          {
+            id: 'V_GATE',
+            type: 'dc_source',
+            label: 'V_GS Gate Drive',
+            terminals: { pos: 'v_gate', neg: 'gnd' },
+            voltage: vgs,
+            enabled: true,
+          },
+          {
+            id: 'R_G',
+            type: 'resistor',
+            label: faultInjected ? 'R_G (100MΩ)' : 'R_G (100Ω)',
+            terminals: { a: 'v_gate', b: 'v_g' },
+            resistance: faultInjected ? 1e8 : 100,
+            ratedPower: 0.25,
+          },
+          {
+            id: 'R_D',
+            type: 'resistor',
+            label: 'R_D (560Ω)',
+            terminals: { a: 'vdd', b: 'v_led_a' },
+            resistance: 560,
+            ratedPower: 0.5,
+          },
+          {
+            id: 'LED1',
+            type: 'led',
+            label: 'LED1 (Load)',
+            terminals: { anode: 'v_led_a', cathode: 'v_d' },
+            vf: 2.0,
+            maxCurrent: 0.02,
+            color: 'cyan',
+          },
+          {
+            id: 'M1',
+            type: 'nmos',
+            label: 'M1 (2N7000)',
+            terminals: { drain: 'v_d', gate: 'v_g', source: 'gnd' },
+            vth: 2.0,
+            kp: 0.02,
+            lambda: 0.02,
+            maxPower: 1.0,
           },
         ],
       };

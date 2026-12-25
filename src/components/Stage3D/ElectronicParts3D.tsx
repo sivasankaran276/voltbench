@@ -1679,7 +1679,177 @@ function Inductor3D({
 }
 
 // ============================================================================
-// 13. DIY SOURCE & GROUND TERMINAL MODULES (DC Source, AC Function Gen, Ground)
+// 13. TRANSISTOR 3D PACKAGES (TO-92 NPN BJT & TO-220/TO-92 N-MOSFET)
+// ============================================================================
+
+function Transistor3D({
+  component,
+  placement,
+  latestResultRef,
+  isSelected,
+  onSelect,
+}: SharedPartProps) {
+  const [hovered, setHovered] = useState(false);
+  usePointerCursor(hovered);
+
+  const isMosfet = component.type === 'nmos';
+  const bodyMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const heatLightRef = useRef<THREE.PointLight>(null);
+
+  const maxPower =
+    component.type === 'npn_bjt'
+      ? (component.maxPower ?? 0.625)
+      : component.type === 'nmos'
+        ? (component.maxPower ?? 1.0)
+        : 0.625;
+
+  const center = useMemo(() => point2DToVec3(placement.center, BB_TOP_Y), [placement.center]);
+
+  useFrame((state) => {
+    const res = latestResultRef.current;
+    const readout = res?.components[component.id];
+    const power = readout?.power ?? 0;
+    const overheated = readout?.overheated === true || power > maxPower * 1.02;
+    const ratio = Math.min(power / Math.max(maxPower, 0.05), 3);
+    const t = state.clock.elapsedTime;
+
+    if (bodyMatRef.current) {
+      if (overheated) {
+        bodyMatRef.current.emissive.set('#ff1f1f');
+        bodyMatRef.current.emissiveIntensity = 1.2 + Math.sin(t * 9.5) * 0.55;
+      } else if (ratio > 0.55) {
+        bodyMatRef.current.emissive.set('#ea580c');
+        bodyMatRef.current.emissiveIntensity = (ratio - 0.55) * 0.65;
+      } else {
+        bodyMatRef.current.emissive.set('#000000');
+        bodyMatRef.current.emissiveIntensity = 0;
+      }
+    }
+    if (heatLightRef.current) {
+      heatLightRef.current.intensity = overheated ? 1.5 + Math.sin(t * 9.5) * 0.5 : 0;
+    }
+  });
+
+  const leadXs = isMosfet ? [-0.17, 0, 0.17] : [-0.12, 0, 0.12];
+  const silkscreen = isMosfet ? '2N7000' : '2N2222';
+  const pinLabel = isMosfet ? 'G  D  S' : 'E  B  C';
+
+  return (
+    <group name={`transistor-${component.id}`}>
+      <SelectionHalo
+        position={[center.x, BB_TOP_Y, center.z]}
+        radiusX={isMosfet ? 0.42 : 0.34}
+        radiusZ={0.34}
+        visible={hovered || isSelected}
+        isSelected={isSelected}
+      />
+
+      <group
+        position={[center.x, BB_TOP_Y, center.z]}
+        onClick={onSelect}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setHovered(true);
+        }}
+        onPointerOut={() => setHovered(false)}
+      >
+        {/* 3 Formed Metallic Leads */}
+        {leadXs.map((lx, idx) => (
+          <group key={idx}>
+            <mesh position={[lx, 0.14, 0]} castShadow>
+              <cylinderGeometry args={[0.02, 0.02, 0.28, 10]} />
+              <meshStandardMaterial color="#d4dce6" metalness={0.92} roughness={0.2} />
+            </mesh>
+            {/* Solder fillet / tie-point pin cap */}
+            <mesh position={[lx, 0.015, 0]}>
+              <cylinderGeometry args={[0.032, 0.028, 0.03, 10]} />
+              <meshStandardMaterial color="#94a3b8" metalness={0.85} roughness={0.28} />
+            </mesh>
+          </group>
+        ))}
+
+        {isMosfet ? (
+          /* TO-220 Power N-MOSFET Package with Brushed Aluminum Heatsink Tab */
+          <group position={[0, 0.56, 0]}>
+            {/* Matte Dark Epoxy Molded Body */}
+            <mesh castShadow receiveShadow>
+              <boxGeometry args={[0.56, 0.52, 0.22]} />
+              <meshStandardMaterial
+                ref={bodyMatRef}
+                color="#181c22"
+                roughness={0.44}
+                metalness={0.18}
+              />
+            </mesh>
+            {/* Top Beveled Flat Face Accent */}
+            <mesh position={[0, 0.22, 0.095]}>
+              <boxGeometry args={[0.54, 0.08, 0.04]} />
+              <meshStandardMaterial color="#252c36" roughness={0.38} metalness={0.25} />
+            </mesh>
+            {/* Brushed Aluminum Heatsink Backplate & Top Tab */}
+            <mesh position={[0, 0.18, -0.125]} castShadow>
+              <boxGeometry args={[0.56, 0.88, 0.045]} />
+              <meshStandardMaterial color="#cbd5e1" metalness={0.88} roughness={0.26} />
+            </mesh>
+            {/* Mounting Hole Ring on Tab */}
+            <mesh position={[0, 0.44, -0.102]} rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[0.085, 0.085, 0.06, 20]} />
+              <meshStandardMaterial color="#1e293b" metalness={0.4} roughness={0.6} />
+            </mesh>
+            <Html position={[0, 0.02, 0.14]} center distanceFactor={6.2} style={{ pointerEvents: 'none' }}>
+              <div className="px-1 py-0.5 rounded bg-black/40 text-center leading-tight">
+                <div className="text-[7px] font-bold vb-mono text-slate-200 tracking-wider">{silkscreen}</div>
+                <div className="text-[5.5px] vb-mono text-violet-300">{component.id} · {pinLabel}</div>
+              </div>
+            </Html>
+          </group>
+        ) : (
+          /* TO-92 Dark-Epoxy D-Profile NPN BJT Package */
+          <group position={[0, 0.48, 0]}>
+            {/* Rounded Back Half-Cylinder */}
+            <mesh castShadow receiveShadow>
+              <cylinderGeometry args={[0.21, 0.21, 0.42, 22, 1, false, Math.PI / 2, Math.PI]} />
+              <meshStandardMaterial
+                ref={bodyMatRef}
+                color="#171b21"
+                roughness={0.42}
+                metalness={0.16}
+              />
+            </mesh>
+            {/* Flat Front Face (D-Profile) */}
+            <mesh position={[0, 0, 0.025]} castShadow>
+              <boxGeometry args={[0.42, 0.42, 0.06]} />
+              <meshStandardMaterial color="#1d232b" roughness={0.36} metalness={0.2} />
+            </mesh>
+            {/* Subtle Chamfered Top Crown */}
+            <mesh position={[0, 0.21, -0.04]} castShadow>
+              <boxGeometry args={[0.38, 0.03, 0.18]} />
+              <meshStandardMaterial color="#2a323e" roughness={0.38} metalness={0.24} />
+            </mesh>
+            <Html position={[0, 0.02, 0.08]} center distanceFactor={5.8} style={{ pointerEvents: 'none' }}>
+              <div className="px-1 py-0.5 rounded bg-black/45 text-center leading-tight">
+                <div className="text-[7px] font-bold vb-mono text-slate-200 tracking-wider">{silkscreen}</div>
+                <div className="text-[5.5px] vb-mono text-emerald-300">{component.id} · {pinLabel}</div>
+              </div>
+            </Html>
+          </group>
+        )}
+
+        <pointLight
+          ref={heatLightRef}
+          color="#ff2d1a"
+          intensity={0}
+          distance={2.0}
+          decay={2}
+          position={[0, 0.52, 0.2]}
+        />
+      </group>
+    </group>
+  );
+}
+
+// ============================================================================
+// 14. DIY SOURCE & GROUND TERMINAL MODULES (DC Source, AC Function Gen, Ground)
 // ============================================================================
 
 function BenchSource3D({
@@ -1851,6 +2021,9 @@ export function ElectronicParts3D({
             return <Led3D key={comp.id} {...shared} />;
           case 'dip8':
             return <Dip8Ic3D key={comp.id} {...shared} />;
+          case 'npn_bjt':
+          case 'nmos':
+            return <Transistor3D key={comp.id} {...shared} />;
           case 'switch':
             return <Switch3D key={comp.id} {...shared} />;
           case 'transformer':

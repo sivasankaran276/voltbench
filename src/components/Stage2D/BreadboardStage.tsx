@@ -2287,6 +2287,124 @@ export function BreadboardStage({
           const selected = selectedComponentId === comp.id;
           const isEnabled = componentOverrides[comp.id]?.enabled !== false;
 
+          if ((placement.kind === 'npn_bjt' || placement.kind === 'nmos') && (comp.type === 'npn_bjt' || comp.type === 'nmos')) {
+            const isMos = comp.type === 'nmos';
+            const region = isMos ? (readout?.mosfetRegion ?? 'cutoff') : (readout?.bjtRegion ?? 'cutoff');
+            const overheated = readout?.overheated === true;
+            const cx = placement.center.x;
+            const cy = placement.center.y;
+            const pinLabels = isMos ? ['G', 'D', 'S'] : ['E', 'B', 'C'];
+            const leadXs = [cx - 24, cx, cx + 24];
+            const accent = overheated
+              ? '#ef4444'
+              : region === 'active' || region === 'saturation'
+                ? '#34d399'
+                : region === 'triode'
+                  ? '#38bdf8'
+                  : '#94a3b8';
+            return (
+              <g
+                key={comp.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectComponent(comp.id);
+                }}
+                className="cursor-pointer"
+              >
+                {overheated && (
+                  <circle cx={cx} cy={cy - 10} r="36" fill="url(#bb-thermal-red)" pointerEvents="none">
+                    <animate attributeName="opacity" values="0.9;0.42;0.9" dur="1.0s" repeatCount="indefinite" />
+                  </circle>
+                )}
+                {selected && (
+                  <rect
+                    x={cx - 34}
+                    y={cy - 34}
+                    width="68"
+                    height="56"
+                    rx="10"
+                    fill="rgba(34, 211, 238, 0.12)"
+                    stroke="#22d3ee"
+                    strokeWidth="1.6"
+                    strokeDasharray="4 3"
+                  />
+                )}
+                {/* 3 metallic leads */}
+                {leadXs.map((lx, idx) => (
+                  <g key={idx}>
+                    <line x1={lx} y1={cy - 8} x2={lx} y2={cy + 8} stroke="#cbd5e1" strokeWidth="3" />
+                    <circle cx={lx} cy={cy + 8} r="2.6" fill="#e2e8f0" stroke="#475569" strokeWidth="0.8" />
+                    <text
+                      x={lx}
+                      y={cy + 18}
+                      textAnchor="middle"
+                      fontFamily={SVG_MONO_FONT}
+                      fontSize="7.5"
+                      fontWeight="700"
+                      fill="#1e293b"
+                      stroke="#f8fafc"
+                      strokeWidth="2.5"
+                      paintOrder="stroke"
+                      pointerEvents="none"
+                    >
+                      {pinLabels[idx]}
+                    </text>
+                  </g>
+                ))}
+                {/* TO-92 Dark-Epoxy D-Profile Package */}
+                <path
+                  d={`M ${cx - 28} ${cy - 4} L ${cx - 28} ${cy - 18} A 28 14 0 0 1 ${cx + 28} ${cy - 18} L ${cx + 28} ${cy - 4} Z`}
+                  fill="url(#bb-ic-body)"
+                  stroke={overheated ? '#ef4444' : isMos ? '#a78bfa' : '#475569'}
+                  strokeWidth={overheated ? 1.8 : 1.2}
+                  filter="url(#bb-body-shadow)"
+                />
+                <rect x={cx - 26} y={cy - 8} width="52" height="5" rx="1" fill="#252e3a" />
+                <text
+                  x={cx}
+                  y={cy - 15}
+                  textAnchor="middle"
+                  fontFamily={SVG_MONO_FONT}
+                  fontSize="8.5"
+                  fontWeight="700"
+                  fill="#e2e8f0"
+                  pointerEvents="none"
+                >
+                  {placement.partCode ?? (isMos ? '2N7000' : '2N2222')}
+                </text>
+                {isHybrid && (
+                  <g pointerEvents="none" filter="url(#bb-xray-glow)">
+                    <circle cx={cx} cy={cy - 12} r="18" fill="none" stroke="#fde047" strokeWidth="1.5" strokeDasharray="3 2" />
+                  </g>
+                )}
+                {/* Label + live region pill */}
+                <g transform={`translate(${cx + (placement.labelOffset?.x ?? 0)}, ${cy + (placement.labelOffset?.y ?? -40)})`} pointerEvents="none">
+                  <rect
+                    x="-46"
+                    y="-10"
+                    width="92"
+                    height="18"
+                    rx="4"
+                    fill="rgba(11, 17, 24, 0.92)"
+                    stroke={accent}
+                    strokeWidth="1.1"
+                  />
+                  <text
+                    x="0"
+                    y="2.5"
+                    textAnchor="middle"
+                    fontFamily={SVG_MONO_FONT}
+                    fontSize="8.2"
+                    fontWeight="700"
+                    fill={overheated ? '#fca5a5' : accent}
+                  >
+                    {comp.id} · {overheated ? 'OVERHEAT' : region.replace('_', ' ').toUpperCase()}
+                  </text>
+                </g>
+              </g>
+            );
+          }
+
           if (placement.kind === 'resistor' && comp.type === 'resistor') {
             return (
               <TactileResistor

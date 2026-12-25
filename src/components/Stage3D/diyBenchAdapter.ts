@@ -40,7 +40,7 @@ export function mapDiyPointToBreadboard(pt: Point2D): Point2D {
 }
 
 function mapComponentTypeToKind(type: ComponentType): BreadboardComponentKind {
-  if (type === 'opamp' || type === 'npn_bjt' || type === 'nmos') return 'dip8';
+  if (type === 'opamp') return 'dip8';
   return type;
 }
 
@@ -77,18 +77,23 @@ export function buildDiyBreadboardLayout(diy: DiyCircuitState): BreadboardLayout
     const pinDefs = DIY_LOCAL_PINS[comp.type];
     const pin0 = pinDefs[0] ? getPinWorldPosition(comp, pinDefs[0].pinId) : null;
     const pin1 = pinDefs[1] ? getPinWorldPosition(comp, pinDefs[1].pinId) : null;
+    const pin2 = pinDefs[2] ? getPinWorldPosition(comp, pinDefs[2].pinId) : null;
     const p1 = pin0
       ? mapDiyPointToBreadboard({ x: pin0.x, y: pin0.y })
       : { x: center.x - 24, y: center.y };
     const p2 = pin1
       ? mapDiyPointToBreadboard({ x: pin1.x, y: pin1.y })
       : { x: center.x + 24, y: center.y };
+    const p3 = pin2
+      ? mapDiyPointToBreadboard({ x: pin2.x, y: pin2.y })
+      : undefined;
 
     return {
       componentId: comp.id,
       kind: mapComponentTypeToKind(comp.type),
       p1,
       p2,
+      ...(p3 ? { p3 } : {}),
       center,
       partCode: comp.id,
     };

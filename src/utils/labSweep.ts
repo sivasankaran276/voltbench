@@ -634,6 +634,86 @@ function sweepLab08(preset: LabPreset, psu: BenchPsuSettings): LabObservationTab
   };
 }
 
+function sweepLab09(preset: LabPreset, psu: BenchPsuSettings): LabObservationTable {
+  const rcValues = [470, 1000, 1800, 2700, 3900, 5600];
+  const baseCircuit = preset.buildCircuit(psu, preset.defaultFuncGen, false);
+  const rows: string[][] = [];
+  const numericRows: Record<string, number>[] = [];
+
+  for (const rc of rcValues) {
+    const swept = replaceComponent(baseCircuit, 'R_C', (comp) =>
+      comp.type === 'resistor' ? { ...comp, resistance: rc } : comp,
+    );
+    const res = solveDC(swept);
+    const qRo = res.components['Q1'];
+    const vce = safeNum(qRo?.vce);
+    const ic = Math.max(0, safeNum(qRo?.ic));
+    const region = qRo?.bjtRegion ?? 'cutoff';
+    // Unbypassed CE voltage gain estimate |Av| ≈ R_C / (R_E + 1/gm)
+    const gm = safeNum(qRo?.gm);
+    const reEff = 470 + (gm > 1e-6 ? 1 / gm : 1e6);
+    const gainAbs = region === 'active' ? rc / reEff : 0;
+
+    rows.push(
+      withBenchCells([
+        formatOhms(rc),
+        `${vce.toFixed(2)} V`,
+        `${(ic * 1e3).toFixed(2)} mA`,
+        `${gainAbs.toFixed(2)}×`,
+        region.replace('_', ' ').toUpperCase(),
+      ]),
+    );
+    numericRows.push({ rc, vce, icMa: ic * 1e3, gainAbs, isActive: region === 'active' ? 1 : 0 });
+  }
+
+  return {
+    presetId: preset.id,
+    labCode: preset.code,
+    labTitle: preset.name,
+    sweepDescription: `Headless DC bias & gain sweep of collector load R_C (470 Ω – 5.6 kΩ) at V_CC = ${psu.voltage.toFixed(1)} V, R1 = 47 kΩ, R2 = 10 kΩ, R_E = 470 Ω`,
+    columns: withBenchColumns(['R_C', 'V_CE', 'I_C', 'Gain |Av|', 'Region']),
+    rows,
+    numericRows,
+  };
+}
+
+function sweepLab10(preset: LabPreset, psu: BenchPsuSettings): LabObservationTable {
+  const vgsValues = [0.0, 1.5, 2.5, 3.0, 3.5, 5.0];
+  const rows: string[][] = [];
+  const numericRows: Record<string, number>[] = [];
+
+  for (const vgs of vgsValues) {
+    const circuit = preset.buildCircuit(psu, preset.defaultFuncGen, false, { lab10Vgs: vgs });
+    const res = solveDC(circuit);
+    const mRo = res.components['M1'];
+    const vds = safeNum(mRo?.vds);
+    const id = Math.max(0, safeNum(mRo?.id));
+    const power = Math.max(0, safeNum(mRo?.power));
+    const region = mRo?.mosfetRegion ?? 'cutoff';
+
+    rows.push(
+      withBenchCells([
+        `${vgs.toFixed(1)} V`,
+        `${vds.toFixed(2)} V`,
+        `${(id * 1e3).toFixed(2)} mA`,
+        `${(power * 1e3).toFixed(1)} mW`,
+        region.toUpperCase(),
+      ]),
+    );
+    numericRows.push({ vgs, vds, idMa: id * 1e3, powerMw: power * 1e3 });
+  }
+
+  return {
+    presetId: preset.id,
+    labCode: preset.code,
+    labTitle: preset.name,
+    sweepDescription: `Headless Gate Voltage V_GS sweep (0.0 V – 5.0 V) at V_DD = ${psu.voltage.toFixed(1)} V, R_D = 560 Ω, V_TH = 2.0 V`,
+    columns: withBenchColumns(['V_GS', 'V_DS', 'I_D', 'P_D', 'Region']),
+    rows,
+    numericRows,
+  };
+}
+
 function describeComponentValue(comp: CircuitComponent): string {
   switch (comp.type) {
     case 'dc_source':
@@ -796,6 +876,10 @@ export function generateLabObservationTable(input: LabSweepInput): LabObservatio
       return sweepLab07(preset);
     case 'lab08-sensor-mcu':
       return sweepLab08(preset, psu);
+    case 'lab09-bjt-ce-amp':
+      return sweepLab09(preset, psu);
+    case 'lab10-nmos-switch':
+      return sweepLab10(preset, psu);
     case DIY_PRESET_ID:
       return buildDiyTelemetryTable(preset, diyCircuit);
     default:

@@ -211,6 +211,8 @@ export function getNodeTelemetry(
     'zener',
     'diode',
     'opamp',
+    'npn_bjt',
+    'nmos',
     'capacitor',
     'inductor',
     'dc_motor',

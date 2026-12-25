@@ -19,10 +19,11 @@ import {
 import type { SharedLabState } from '../shareUrl';
 
 describe('Interactive Fault Injection Quiz Engine', () => {
-  it('provides multiple realistic fault candidates for every one of the 8 labs and solves cleanly without NaN', () => {
+  it('provides multiple realistic fault candidates for every one of the 10 labs and solves cleanly without NaN', () => {
     for (const preset of STARTER_LAB_PRESETS) {
       const base = preset.buildCircuit(preset.defaultPsu, preset.defaultFuncGen, false, {
         lab08TempC: 45,
+        lab10Vgs: 3.0,
       });
       const candidates = getFaultCandidatesForPreset(preset.id, base);
       expect(candidates.length).toBeGreaterThanOrEqual(2);
@@ -174,6 +175,52 @@ describe('Shareable Lab Links (#lab=<lz-string>)', () => {
     expect(zener.faults).toHaveLength(0);
     expect(zener.components['Z1'].zenerState).toBe('breakdown');
     expect(zener.nodeVoltages['Z1.cathode']).toBeCloseTo(5.1, 1);
+  });
+
+  it('round-trips transistor parameters (npn_bjt, nmos), bjt-switch starter, and lab10Vgs cleanly', () => {
+    const bjtStarter = getDiyStarterState('bjt-switch');
+    const customDiy = {
+      ...bjtStarter,
+      components: [
+        ...bjtStarter.components.map((c) =>
+          c.id === 'Q1' ? { ...c, params: { beta: 185, vaf: 120, maxPower: 0.75 } } : c,
+        ),
+        {
+          id: 'M1',
+          type: 'nmos' as const,
+          x: 680,
+          y: 280,
+          rotation: 90 as const,
+          params: { vth: 1.8, kp: 0.035, lambda: 0.04, maxPower: 1.25 },
+        },
+      ],
+    };
+
+    const original: SharedLabState = {
+      presetId: DIY_PRESET_ID,
+      psu: { voltage: 12, currentLimit: 0.5, enabled: true },
+      funcGen: { waveform: 'sine', frequency: 1000, amplitudeVpp: 1.0, enabled: false },
+      componentOverrides: {
+        Q1: { beta: 185, vaf: 120, maxPower: 0.75 },
+        M1: { vth: 1.8, kp: 0.035, lambda: 0.04, maxPower: 1.25 },
+      },
+      viewMode: 'schematic',
+      lab08TempC: 45,
+      lab10Vgs: 4.2,
+      diyCircuit: customDiy,
+    };
+
+    const hash = encodeLabStateToHash(original);
+    const decoded = decodeLabStateFromHash(hash);
+    expect(decoded).not.toBeNull();
+    expect(decoded?.lab10Vgs).toBeCloseTo(4.2, 2);
+    expect(decoded?.componentOverrides?.Q1).toEqual({ beta: 185, vaf: 120, maxPower: 0.75 });
+    expect(decoded?.componentOverrides?.M1).toEqual({ vth: 1.8, kp: 0.035, lambda: 0.04, maxPower: 1.25 });
+
+    const dq = decoded?.diyCircuit?.components.find((c) => c.id === 'Q1');
+    const dm = decoded?.diyCircuit?.components.find((c) => c.id === 'M1');
+    expect(dq?.params).toEqual({ beta: 185, vaf: 120, maxPower: 0.75 });
+    expect(dm?.params).toEqual({ vth: 1.8, kp: 0.035, lambda: 0.04, maxPower: 1.25 });
   });
 
   it('gracefully returns null for empty, malformed, or corrupted URL hashes', () => {

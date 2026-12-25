@@ -832,6 +832,243 @@ export function ComponentQuickEdit({
           </div>
         )}
 
+        {/* NPN BJT LIVE TUNER */}
+        {component.type === 'npn_bjt' && (() => {
+          const beta = component.beta ?? 100;
+          const vaf = component.vaf ?? 100;
+          const maxPower = component.maxPower ?? 0.625;
+          const region = readout?.bjtRegion ?? 'cutoff';
+          const power = readout?.power ?? 0;
+          const overheated = readout?.overheated === true || power > maxPower;
+          return (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <span className="panel-silkscreen">2N2222 NPN</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold font-mono-tabular uppercase border ${
+                    overheated
+                      ? 'bg-red-950/90 text-red-200 border-red-500/70'
+                      : region === 'active'
+                        ? 'bg-emerald-950/85 text-emerald-300 border-emerald-500/60'
+                        : region === 'saturation'
+                          ? 'bg-cyan-950/85 text-cyan-200 border-cyan-400/60'
+                          : 'bg-slate-800/90 text-amber-300 border-amber-500/50'
+                  }`}
+                >
+                  {overheated ? 'OVERHEAT' : region.replace('_', ' ')}
+                </span>
+              </div>
+
+              <dl className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] font-mono-tabular bg-slate-900/75 border border-slate-800 rounded px-2 py-1">
+                <div>
+                  <span className="text-[#94A3B8]">V_BE </span>
+                  <strong className="text-[#F1F5F9]">{(readout?.vbe ?? 0).toFixed(2)}V</strong>
+                </div>
+                <div className="text-right">
+                  <span className="text-[#94A3B8]">V_CE </span>
+                  <strong className="text-cyan-300">{(readout?.vce ?? 0).toFixed(2)}V</strong>
+                </div>
+                <div>
+                  <span className="text-[#94A3B8]">I_C </span>
+                  <strong className="text-emerald-300">{((readout?.ic ?? 0) * 1000).toFixed(2)}mA</strong>
+                </div>
+                <div className="text-right">
+                  <span className="text-[#94A3B8]">P_D </span>
+                  <strong className={overheated ? 'text-red-300' : 'text-amber-300'}>
+                    {(power * 1000).toFixed(1)}mW
+                  </strong>
+                </div>
+              </dl>
+
+              <div className="space-y-1.5">
+                <div>
+                  <div className="flex justify-between text-[9.5px] font-mono-tabular mb-0.5">
+                    <span className="text-[#94A3B8]">Current Gain β_F</span>
+                    <strong className="text-cyan-300">{Math.round(beta)}</strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={20}
+                    max={400}
+                    step={5}
+                    value={Math.min(400, Math.max(20, beta))}
+                    aria-label={`Adjust ${component.id} beta_F`}
+                    onChange={(e) => onUpdate({ beta: Number(e.target.value) })}
+                    className="vb-slider w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[9.5px] font-mono-tabular mb-0.5">
+                    <span className="text-[#94A3B8]">Early Voltage V_A</span>
+                    <strong className="text-amber-300">{Math.round(vaf)} V</strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={20}
+                    max={200}
+                    step={5}
+                    value={Math.min(200, Math.max(20, vaf))}
+                    aria-label={`Adjust ${component.id} Early voltage`}
+                    onChange={(e) => onUpdate({ vaf: Number(e.target.value) })}
+                    className="vb-slider w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[9.5px] font-mono-tabular mb-0.5">
+                    <span className="text-[#94A3B8]">Max Power</span>
+                    <strong className={overheated ? 'text-red-300' : 'text-[#F1F5F9]'}>
+                      {maxPower.toFixed(2)} W
+                    </strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={2.0}
+                    step={0.05}
+                    value={Math.min(2.0, Math.max(0.1, maxPower))}
+                    aria-label={`Adjust ${component.id} max power`}
+                    onChange={(e) => onUpdate({ maxPower: Number(Number(e.target.value).toFixed(2)) })}
+                    className="vb-slider w-full"
+                  />
+                </div>
+              </div>
+              {overheated && (
+                <div className="px-2 py-1 rounded bg-red-950/85 border border-red-500/60 text-red-200 font-semibold font-mono-tabular text-[9.5px] flex items-center gap-1">
+                  <Flame size={11} className="text-red-400 animate-pulse" />
+                  <span>OVERHEAT ({formatPower(power)} / {maxPower.toFixed(2)} W)</span>
+                </div>
+              )}
+            </>
+          );
+        })()}
+
+        {/* N-MOSFET LIVE TUNER */}
+        {component.type === 'nmos' && (() => {
+          const vth = component.vth ?? 2.0;
+          const kpMa = (component.kp ?? 0.02) * 1000;
+          const lambda = component.lambda ?? 0.02;
+          const maxPower = component.maxPower ?? 1.0;
+          const region = readout?.mosfetRegion ?? 'cutoff';
+          const power = readout?.power ?? 0;
+          const overheated = readout?.overheated === true || power > maxPower;
+          return (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <span className="panel-silkscreen">2N7000 NMOS</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold font-mono-tabular uppercase border ${
+                    overheated
+                      ? 'bg-red-950/90 text-red-200 border-red-500/70'
+                      : region === 'saturation'
+                        ? 'bg-emerald-950/85 text-emerald-300 border-emerald-500/60'
+                        : region === 'triode'
+                          ? 'bg-cyan-950/85 text-cyan-200 border-cyan-400/60'
+                          : 'bg-slate-800/90 text-amber-300 border-amber-500/50'
+                  }`}
+                >
+                  {overheated ? 'OVERHEAT' : region}
+                </span>
+              </div>
+
+              <dl className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] font-mono-tabular bg-slate-900/75 border border-slate-800 rounded px-2 py-1">
+                <div>
+                  <span className="text-[#94A3B8]">V_GS </span>
+                  <strong className="text-amber-300">{(readout?.vgs ?? 0).toFixed(2)}V</strong>
+                </div>
+                <div className="text-right">
+                  <span className="text-[#94A3B8]">V_DS </span>
+                  <strong className="text-cyan-300">{(readout?.vds ?? 0).toFixed(2)}V</strong>
+                </div>
+                <div>
+                  <span className="text-[#94A3B8]">I_D </span>
+                  <strong className="text-emerald-300">{((readout?.id ?? 0) * 1000).toFixed(2)}mA</strong>
+                </div>
+                <div className="text-right">
+                  <span className="text-[#94A3B8]">P_D </span>
+                  <strong className={overheated ? 'text-red-300' : 'text-[#F1F5F9]'}>
+                    {(power * 1000).toFixed(1)}mW
+                  </strong>
+                </div>
+              </dl>
+
+              <div className="space-y-1.5">
+                <div>
+                  <div className="flex justify-between text-[9.5px] font-mono-tabular mb-0.5">
+                    <span className="text-[#94A3B8]">Threshold V_TH</span>
+                    <strong className="text-amber-300">{vth.toFixed(1)} V</strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={4.0}
+                    step={0.1}
+                    value={Math.min(4.0, Math.max(0.5, vth))}
+                    aria-label={`Adjust ${component.id} threshold voltage`}
+                    onChange={(e) => onUpdate({ vth: Number(Number(e.target.value).toFixed(1)) })}
+                    className="vb-slider w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[9.5px] font-mono-tabular mb-0.5">
+                    <span className="text-[#94A3B8]">Transconduct. K_n</span>
+                    <strong className="text-cyan-300">{kpMa.toFixed(0)} mA/V²</strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={100}
+                    step={5}
+                    value={Math.min(100, Math.max(5, kpMa))}
+                    aria-label={`Adjust ${component.id} transconductance`}
+                    onChange={(e) => onUpdate({ kp: Number((Number(e.target.value) / 1000).toFixed(4)) })}
+                    className="vb-slider w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[9.5px] font-mono-tabular mb-0.5">
+                    <span className="text-[#94A3B8]">Channel Mod. λ</span>
+                    <strong className="text-violet-300">{lambda.toFixed(3)} V⁻¹</strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={0.1}
+                    step={0.005}
+                    value={Math.min(0.1, Math.max(0, lambda))}
+                    aria-label={`Adjust ${component.id} lambda`}
+                    onChange={(e) => onUpdate({ lambda: Number(Number(e.target.value).toFixed(3)) })}
+                    className="vb-slider w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[9.5px] font-mono-tabular mb-0.5">
+                    <span className="text-[#94A3B8]">Max Power</span>
+                    <strong className={overheated ? 'text-red-300' : 'text-[#F1F5F9]'}>
+                      {maxPower.toFixed(2)} W
+                    </strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.25}
+                    max={3.0}
+                    step={0.05}
+                    value={Math.min(3.0, Math.max(0.25, maxPower))}
+                    aria-label={`Adjust ${component.id} max power`}
+                    onChange={(e) => onUpdate({ maxPower: Number(Number(e.target.value).toFixed(2)) })}
+                    className="vb-slider w-full"
+                  />
+                </div>
+              </div>
+              {overheated && (
+                <div className="px-2 py-1 rounded bg-red-950/85 border border-red-500/60 text-red-200 font-semibold font-mono-tabular text-[9.5px] flex items-center gap-1">
+                  <Flame size={11} className="text-red-400 animate-pulse" />
+                  <span>OVERHEAT ({formatPower(power)} / {maxPower.toFixed(2)} W)</span>
+                </div>
+              )}
+            </>
+          );
+        })()}
+
         {/* DIODE / LED / OPAMP / RELAY / MOTOR / PRESET SOURCE / GROUND INSPECTOR */}
         {component.type !== 'resistor' &&
           component.type !== 'potentiometer' &&
@@ -840,6 +1077,8 @@ export function ComponentQuickEdit({
           component.type !== 'zener' &&
           component.type !== 'switch' &&
           component.type !== 'transformer' &&
+          component.type !== 'npn_bjt' &&
+          component.type !== 'nmos' &&
           !(isDiyMode && (component.type === 'dc_source' || component.type === 'ac_source')) && (
           <div className="space-y-1.5">
             {component.type === 'relay' ? (

@@ -6,6 +6,8 @@ import {
   formatSignedBodeNumber,
   renderBodePlotToCanvas,
 } from './bodeRenderer';
+import { renderDcSweepToCanvas } from './dcSweepRenderer';
+import type { DcPlotData } from './dcSweepRenderer';
 import type { LabObservationTable } from './labSweep';
 
 export interface StudentReportMeta {
@@ -38,6 +40,7 @@ export interface PrintableLabReportOptions {
   ch2Label: string;
   metrics: ScopeMetrics;
   bodeResult?: AcBodeResult | null;
+  dcPlotData?: DcPlotData | null;
   generatedAt?: Date;
 }
 
@@ -50,6 +53,7 @@ export interface LabSnapshotPngOptions {
   ch2Label: string;
   metrics: ScopeMetrics;
   bodeResult?: AcBodeResult | null;
+  dcPlotData?: DcPlotData | null;
   subtitle?: string;
   generatedAt?: Date;
 }
@@ -328,8 +332,37 @@ export function renderBodeResultToPng(
   return { dataUrl: canvas.toDataURL('image/png'), width, height, mode: 'bode' };
 }
 
+/**
+ * Renders a crisp high-resolution DC Sweep / Transistor I–V Curve plot offscreen
+ * (used when the oscilloscope dock is minimized or assistant-only in DC mode).
+ */
+export function renderDcSweepResultToPng(
+  dcPlotData: DcPlotData | null,
+  width = 800,
+  height = 280,
+): CapturedDsoPng | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  renderDcSweepToCanvas(ctx, width, height, dcPlotData, {
+    cursorPoint: null,
+  });
+
+  return { dataUrl: canvas.toDataURL('image/png'), width, height, mode: 'dc' };
+}
+
 function getDsoModeLabel(mode?: ScopeMode): { cardHeader: string; pngHeader: string; shortTag: string } {
   switch (mode) {
+    case 'dc':
+      return {
+        cardHeader: 'DC Sweep / I–V Characteristics',
+        pngHeader: 'DC SWEEP / I–V CHARACTERISTICS',
+        shortTag: 'DC I–V',
+      };
     case 'bode':
       return {
         cardHeader: 'Live Bode Frequency Response',
@@ -368,6 +401,7 @@ export function captureDsoCanvasSnapshot(fallback?: {
   verticalPosition: number;
   scopeMode?: ScopeMode;
   bodeResult?: AcBodeResult | null;
+  dcPlotData?: DcPlotData | null;
   transferLabel?: string;
 }): CapturedDsoPng | null {
   if (typeof document !== 'undefined') {
@@ -376,7 +410,11 @@ export function captureDsoCanvasSnapshot(fallback?: {
       try {
         const rawMode = canvas.dataset.voltbenchScopeMode as ScopeMode | undefined;
         const mode: ScopeMode =
-          rawMode === 'time' || rawMode === 'xy' || rawMode === 'fft' || rawMode === 'bode'
+          rawMode === 'time' ||
+          rawMode === 'xy' ||
+          rawMode === 'fft' ||
+          rawMode === 'bode' ||
+          rawMode === 'dc'
             ? rawMode
             : (fallback?.scopeMode ?? 'time');
         return {
@@ -391,6 +429,9 @@ export function captureDsoCanvasSnapshot(fallback?: {
     }
   }
   if (fallback) {
+    if (fallback.scopeMode === 'dc' && fallback.dcPlotData) {
+      return renderDcSweepResultToPng(fallback.dcPlotData);
+    }
     if (fallback.scopeMode === 'bode' && fallback.bodeResult) {
       return renderBodeResultToPng(
         fallback.bodeResult,
@@ -454,12 +495,25 @@ export function buildPrintableReportHtml(options: PrintableLabReportOptions): st
     ch2Label,
     metrics,
     bodeResult = null,
+    dcPlotData = null,
     generatedAt = new Date(),
   } = options;
 
   const modeLabels = getDsoModeLabel(dsoPng?.mode);
   const dsoMetaHtml =
-    dsoPng?.mode === 'bode' && bodeResult?.ok
+    dsoPng?.mode === 'dc' && dcPlotData?.ok
+      ? `<span>${escapeHtml(dcPlotData.title)} · ${dcPlotData.series.length} ${
+          dcPlotData.series.length === 1 ? 'curve' : 'curves'
+        }</span><span>${
+          dcPlotData.qPoint
+            ? `${escapeHtml(dcPlotData.qPoint.label)}${
+                dcPlotData.qPoint.region
+                  ? ` (${escapeHtml(dcPlotData.qPoint.region.toUpperCase())})`
+                  : ''
+              }`
+            : `Span: ${escapeHtml(`${dcPlotData.xMin}–${dcPlotData.xMax} ${dcPlotData.xUnit}`)}`
+        }</span>`
+      : dsoPng?.mode === 'bode' && bodeResult?.ok
       ? `<span>H(f) = CH2 / CH1 · Passband: ${escapeHtml(
           `${formatSignedBodeNumber(bodeResult.passbandGainDb, 1)} dB`,
         )}</span><span>${
@@ -1003,6 +1057,7 @@ export async function downloadLabSnapshotPng(options: LabSnapshotPngOptions): Pr
     ch2Label,
     metrics,
     bodeResult = null,
+    dcPlotData = null,
     subtitle,
     generatedAt = new Date(),
   } = options;
@@ -1134,7 +1189,22 @@ export async function downloadLabSnapshotPng(options: LabSnapshotPngOptions): Pr
   // Live telemetry readout on right of DSO header
   ctx.textAlign = 'right';
   ctx.font = '600 12px "JetBrains Mono", ui-monospace, monospace';
-  if (dsoPng?.mode === 'bode' && bodeResult?.ok) {
+  if (dsoPng?.mode === 'dc' && dcPlotData?.ok) {
+    const qText = dcPlotData.qPoint
+      ? `${dcPlotData.qPoint.label}${
+          dcPlotData.qPoint.region ? ` · ${dcPlotData.qPoint.region.toUpperCase()}` : ''
+        }`
+      : `${dcPlotData.series.length} curves`;
+    ctx.fillStyle = '#39FF9C';
+    ctx.fillText(qText, dsoBox.x + dsoBox.w - 16, dsoBox.y + 24);
+    const qw = ctx.measureText(qText).width;
+    ctx.fillStyle = '#FACC15';
+    ctx.fillText(
+      `${dcPlotData.title}   |   `,
+      dsoBox.x + dsoBox.w - 16 - qw,
+      dsoBox.y + 24,
+    );
+  } else if (dsoPng?.mode === 'bode' && bodeResult?.ok) {
     const rightText =
       bodeResult.cutoffHz !== null && bodeResult.cutoffPhaseDeg !== null
         ? `fc: ${formatBodeFreq(bodeResult.cutoffHz)} · ${formatSignedBodeNumber(bodeResult.cutoffPhaseDeg, 1)}°`

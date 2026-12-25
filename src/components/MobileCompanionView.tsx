@@ -57,6 +57,8 @@ export interface MobileCompanionViewProps {
   onChangeFuncGen: (patch: Partial<FunctionGenSettings>) => void;
   lab08TempC: number;
   onChangeLab08TempC: (tempC: number) => void;
+  lab10Vgs: number;
+  onChangeLab10Vgs: (vgs: number) => void;
   onUpdateComponentOverride: (componentId: string, patch: ComponentOverride) => void;
   dsoBufferRef: RefObject<DsoRingBuffer>;
   voltsPerDiv: number;
@@ -277,6 +279,8 @@ export function MobileCompanionView({
   onChangeFuncGen,
   lab08TempC,
   onChangeLab08TempC,
+  lab10Vgs,
+  onChangeLab10Vgs,
   onUpdateComponentOverride,
   dsoBufferRef,
   voltsPerDiv,
@@ -312,6 +316,13 @@ export function MobileCompanionView({
   const vAdc = result.nodeVoltages['v_adc'] ?? 0;
   const clampConducting = result.components['D_CLAMP']?.conducting === true;
   const adc = computeVirtualAdcReadout(vAdc, clampConducting);
+
+  // Lab 10 N-MOSFET telemetry
+  const m1Ro = result.components['M1'];
+  const m1Vds = m1Ro?.vds ?? 0;
+  const m1IdMa = (m1Ro?.id ?? 0) * 1000;
+  const m1PdMw = (m1Ro?.power ?? 0) * 1000;
+  const m1Region = m1Ro?.mosfetRegion ?? 'cutoff';
 
   const faults = result.faults;
   const hasErrors = faults.some((f) => f.severity === 'error');
@@ -698,6 +709,62 @@ export function MobileCompanionView({
                     <span>3.3 V CLAMP DIODE ACTIVE (MCU Pin Protected)</span>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Lab 10 N-MOSFET Gate Voltage V_GS Slider + Live Region HUD */}
+            {activePreset.hasMosfetGateControl && (
+              <div className="vb-card rounded-lg p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-amber-300 flex items-center gap-1.5">
+                    <Sliders size={13} />
+                    <span>Gate Voltage V_GS</span>
+                  </span>
+                  <span className="font-mono-tabular text-[12.5px] font-bold text-amber-300">
+                    {lab10Vgs.toFixed(1)} V ·{' '}
+                    <span className="uppercase text-cyan-300">{m1Region}</span>
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Lab 10 MOSFET Gate Voltage V_GS"
+                  min={0}
+                  max={5}
+                  step={0.1}
+                  value={lab10Vgs}
+                  onChange={(e) => onChangeLab10Vgs(Number(Number(e.target.value).toFixed(1)))}
+                  className="vb-slider w-full h-6"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {[0, 2.5, 3.0, 5.0].map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => onChangeLab10Vgs(v)}
+                      className={`px-2 py-1 rounded text-[10.5px] font-mono-tabular font-semibold border cursor-pointer ${
+                        Math.abs(lab10Vgs - v) < 0.05
+                          ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                          : 'bg-[#121820] border-slate-700/80 text-[#94A3B8]'
+                      }`}
+                    >
+                      {v === 0 ? '0V' : `${v.toFixed(1)}V`}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 font-mono-tabular text-center">
+                  <div className="rounded bg-[#0b1416] border border-slate-700/80 py-1.5 px-1">
+                    <div className="text-[9px] text-[#94A3B8]">V_DS</div>
+                    <div className="text-[11px] font-bold text-cyan-300">{m1Vds.toFixed(2)} V</div>
+                  </div>
+                  <div className="rounded bg-[#0b1416] border border-slate-700/80 py-1.5 px-1">
+                    <div className="text-[9px] text-[#94A3B8]">I_D</div>
+                    <div className="text-[11px] font-bold text-emerald-300">{m1IdMa.toFixed(1)} mA</div>
+                  </div>
+                  <div className="rounded bg-[#0b1416] border border-slate-700/80 py-1.5 px-1">
+                    <div className="text-[9px] text-[#94A3B8]">P_D</div>
+                    <div className="text-[11px] font-bold text-amber-300">{m1PdMw.toFixed(1)} mW</div>
+                  </div>
+                </div>
               </div>
             )}
           </div>

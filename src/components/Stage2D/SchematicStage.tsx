@@ -748,6 +748,118 @@ function SchematicSymbol({
     );
   }
 
+  if (placement.kind === 'npn_bjt' && comp.type === 'npn_bjt') {
+    const region = readout?.bjtRegion ?? 'cutoff';
+    const tColor = isOverheated
+      ? '#f87171'
+      : selected
+        ? '#22d3ee'
+        : region === 'active'
+          ? '#34d399'
+          : region === 'saturation'
+            ? '#38bdf8'
+            : '#cbd5e1';
+    const cx = center.x;
+    const cy = center.y;
+    const colPt = p1;
+    const basePt = p2;
+    const emPt = p3 ?? { x: cx + 20, y: cy + 40 };
+    return (
+      <g
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect();
+        }}
+        className="cursor-pointer"
+      >
+        {isOverheated && (
+          <circle cx={cx} cy={cy} r="42" fill="url(#sch-thermal-red)" pointerEvents="none">
+            <animate attributeName="opacity" values="0.9;0.4;0.9" dur="1.0s" repeatCount="indefinite" />
+          </circle>
+        )}
+        <circle cx={cx} cy={cy} r="32" fill="rgba(15, 23, 42, 0.85)" stroke={tColor} strokeWidth="2.2" />
+        {/* Base bar */}
+        <line x1={basePt.x} y1={basePt.y} x2={cx - 10} y2={cy} stroke={tColor} strokeWidth="2.3" />
+        <line x1={cx - 10} y1={cy - 18} x2={cx - 10} y2={cy + 18} stroke="#e2e8f0" strokeWidth="3.2" strokeLinecap="round" />
+        {/* Collector */}
+        <polyline points={`${cx - 10},${cy - 8} ${colPt.x},${cy - 24} ${colPt.x},${colPt.y}`} fill="none" stroke={tColor} strokeWidth="2.2" />
+        {/* Emitter + arrow */}
+        <polyline points={`${cx - 10},${cy + 8} ${emPt.x},${cy + 24} ${emPt.x},${emPt.y}`} fill="none" stroke={tColor} strokeWidth="2.2" />
+        <polygon points={`${cx + 8},${cy + 12} ${cx + 18},${cy + 23} ${cx + 3},${cy + 21}`} fill={tColor} />
+        {/* Pin labels */}
+        <text x={basePt.x + 8} y={basePt.y - 7} fontFamily={SVG_MONO_FONT} fontSize="9.5" fontWeight="700" fill="#94a3b8">B</text>
+        <text x={colPt.x + 8} y={colPt.y + 10} fontFamily={SVG_MONO_FONT} fontSize="9.5" fontWeight="700" fill="#38bdf8">C</text>
+        <text x={emPt.x + 8} y={emPt.y - 4} fontFamily={SVG_MONO_FONT} fontSize="9.5" fontWeight="700" fill="#34d399">E</text>
+        {/* Label & Region Badge */}
+        <text x={labelX} y={labelY - 6} textAnchor="middle" fontFamily={SVG_MONO_FONT} fontSize="11" fontWeight="700" fill={isOverheated ? '#fca5a5' : '#f1f5f9'} pointerEvents="none">
+          {comp.id} (2N2222)
+        </text>
+        <text x={labelX} y={labelY + 9} textAnchor="middle" fontFamily={SVG_MONO_FONT} fontSize="9.2" fontWeight="700" fill={tColor} pointerEvents="none">
+          {isOverheated ? 'OVERHEAT' : region.replace('_', ' ').toUpperCase()}
+        </text>
+      </g>
+    );
+  }
+
+  if (placement.kind === 'nmos' && comp.type === 'nmos') {
+    const region = readout?.mosfetRegion ?? 'cutoff';
+    const mColor = isOverheated
+      ? '#f87171'
+      : selected
+        ? '#22d3ee'
+        : region === 'saturation'
+          ? '#34d399'
+          : region === 'triode'
+            ? '#38bdf8'
+            : '#a78bfa';
+    const cx = center.x;
+    const cy = center.y;
+    const drainPt = p1;
+    const gatePt = p2;
+    const srcPt = p3 ?? { x: cx + 20, y: cy + 40 };
+    return (
+      <g
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect();
+        }}
+        className="cursor-pointer"
+      >
+        {isOverheated && (
+          <circle cx={cx} cy={cy} r="42" fill="url(#sch-thermal-red)" pointerEvents="none">
+            <animate attributeName="opacity" values="0.9;0.4;0.9" dur="1.0s" repeatCount="indefinite" />
+          </circle>
+        )}
+        <circle cx={cx} cy={cy} r="32" fill="rgba(15, 23, 42, 0.85)" stroke={mColor} strokeWidth="2.2" />
+        {/* Insulated Gate */}
+        <line x1={gatePt.x} y1={gatePt.y} x2={cx - 14} y2={cy} stroke={mColor} strokeWidth="2.3" />
+        <line x1={cx - 14} y1={cy - 16} x2={cx - 14} y2={cy + 16} stroke="#e2e8f0" strokeWidth="2.5" strokeLinecap="round" />
+        {/* Broken channel bars */}
+        <line x1={cx - 6} y1={cy - 18} x2={cx - 6} y2={cy - 8} stroke={mColor} strokeWidth="2.6" strokeLinecap="round" />
+        <line x1={cx - 6} y1={cy - 4} x2={cx - 6} y2={cy + 4} stroke={mColor} strokeWidth="2.6" strokeLinecap="round" />
+        <line x1={cx - 6} y1={cy + 8} x2={cx - 6} y2={cy + 18} stroke={mColor} strokeWidth="2.6" strokeLinecap="round" />
+        {/* Drain & Source */}
+        <polyline points={`${cx - 6},${cy - 13} ${drainPt.x},${cy - 13} ${drainPt.x},${drainPt.y}`} fill="none" stroke={mColor} strokeWidth="2.2" />
+        <polyline points={`${cx - 6},${cy + 13} ${srcPt.x},${cy + 13} ${srcPt.x},${srcPt.y}`} fill="none" stroke={mColor} strokeWidth="2.2" />
+        {/* Substrate inward arrow */}
+        <line x1={cx - 6} y1={cy} x2={srcPt.x} y2={cy} stroke={mColor} strokeWidth="1.8" />
+        <line x1={srcPt.x} y1={cy} x2={srcPt.x} y2={cy + 13} stroke={mColor} strokeWidth="1.8" />
+        <polygon points={`${cx - 5},${cy} ${cx + 4},${cy - 4.5} ${cx + 4},${cy + 4.5}`} fill={mColor} />
+        {/* Pin labels */}
+        <text x={gatePt.x + 6} y={gatePt.y - 7} fontFamily={SVG_MONO_FONT} fontSize="9.5" fontWeight="700" fill="#a78bfa">G</text>
+        <text x={drainPt.x + 8} y={drainPt.y + 10} fontFamily={SVG_MONO_FONT} fontSize="9.5" fontWeight="700" fill="#38bdf8">D</text>
+        <text x={srcPt.x + 8} y={srcPt.y - 4} fontFamily={SVG_MONO_FONT} fontSize="9.5" fontWeight="700" fill="#34d399">S</text>
+        {/* Label & Region Badge */}
+        <text x={labelX} y={labelY - 6} textAnchor="middle" fontFamily={SVG_MONO_FONT} fontSize="11" fontWeight="700" fill={isOverheated ? '#fca5a5' : '#f1f5f9'} pointerEvents="none">
+          {comp.id} (2N7000)
+        </text>
+        <text x={labelX} y={labelY + 9} textAnchor="middle" fontFamily={SVG_MONO_FONT} fontSize="9.2" fontWeight="700" fill={mColor} pointerEvents="none">
+          {isOverheated ? 'OVERHEAT' : region.toUpperCase()}
+        </text>
+      </g>
+    );
+  }
+
   if (placement.kind === 'dc_motor' && comp.type === 'dc_motor') {
     const r = 26;
     const rpm = Math.round(readout?.rpm ?? 0);

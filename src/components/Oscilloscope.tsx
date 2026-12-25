@@ -4,6 +4,7 @@ import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import type { ScopeProbeDef } from '../data/starterCircuits';
 import { sampleBodeAtFrequency } from '../engine/acSolver';
 import type { AcBodeResult, AcResponseType } from '../engine/acSolver';
+import type { SimulationResult } from '../engine/types';
 import type { DsoRingBuffer, ScopeMetrics, ScopeMode } from '../hooks/useSimulation';
 import {
   BODE_PLOT_PADDING,
@@ -16,6 +17,12 @@ import {
   renderBodePlotToCanvas,
 } from '../utils/bodeRenderer';
 import type { BodeSpanId } from '../utils/bodeRenderer';
+import {
+  computeLiveDcQPoint,
+  renderDcSweepToCanvas,
+  sampleDcPlotAtCanvasPos,
+} from '../utils/dcSweepRenderer';
+import type { DcCursorSample, DcPlotData, DcPlotMode } from '../utils/dcSweepRenderer';
 import { computeFftSpectrum, largestPowerOfTwo } from '../utils/fft';
 import type { FftSpectrumResult } from '../utils/fft';
 import { RotaryKnob } from './ui/RotaryKnob';
@@ -38,6 +45,10 @@ export interface OscilloscopeProps {
   bodeSpanId?: BodeSpanId;
   onChangeBodeSpanId?: (spanId: BodeSpanId) => void;
   bodeResult?: AcBodeResult | null;
+  dcPlotMode?: DcPlotMode;
+  onChangeDcPlotMode?: (mode: DcPlotMode) => void;
+  dcPlotData?: DcPlotData | null;
+  latestResultRef?: RefObject<SimulationResult | null>;
 }
 
 type FftSource = 'ch1' | 'ch2';
@@ -216,12 +227,17 @@ export function Oscilloscope({
   bodeSpanId: controlledBodeSpanId,
   onChangeBodeSpanId,
   bodeResult = null,
+  dcPlotMode: controlledDcPlotMode,
+  onChangeDcPlotMode,
+  dcPlotData = null,
+  latestResultRef,
 }: OscilloscopeProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
   const [internalScopeMode, setInternalScopeMode] = useState<ScopeMode>('time');
   const [internalBodeSpanId, setInternalBodeSpanId] = useState<BodeSpanId>(DEFAULT_BODE_SPAN_ID);
+  const [internalDcPlotMode, setInternalDcPlotMode] = useState<DcPlotMode>('output_iv');
   const scopeMode = controlledScopeMode ?? internalScopeMode;
   const setScopeMode = useCallback(
     (next: ScopeMode) => {
@@ -243,6 +259,17 @@ export function Oscilloscope({
       }
     },
     [onChangeBodeSpanId],
+  );
+  const dcPlotMode = controlledDcPlotMode ?? internalDcPlotMode;
+  const setDcPlotMode = useCallback(
+    (next: DcPlotMode) => {
+      if (onChangeDcPlotMode) {
+        onChangeDcPlotMode(next);
+      } else {
+        setInternalDcPlotMode(next);
+      }
+    },
+    [onChangeDcPlotMode],
   );
 
   const activeBodeSpan = getBodeSpanById(bodeSpanId);
@@ -274,6 +301,7 @@ export function Oscilloscope({
     vrms: 0,
   });
   const [bodeCursorReadout, setBodeCursorReadout] = useState<BodeCursorReadout | null>(null);
+  const [dcCursorReadout, setDcCursorReadout] = useState<DcCursorSample | null>(null);
   const [hoveringCursor, setHoveringCursor] = useState(false);
 
   // Draggable normalized cursor positions (0.02..0.98 across CRT width) kept in a ref for 60fps drag
@@ -282,8 +310,11 @@ export function Oscilloscope({
   const draggingBodeCursorRef = useRef<boolean>(false);
   const bodeCursorFreqRef = useRef<number | null>(null);
   const bodeResultRef = useRef<AcBodeResult | null>(bodeResult);
+  const dcPlotDataRef = useRef<DcPlotData | null>(dcPlotData);
+  const dcCursorRef = useRef<DcCursorSample | null>(null);
   const lastHudSyncRef = useRef<number>(0);
   const lastBodeHudSyncRef = useRef<number>(0);
+  const lastDcHudSyncRef = useRef<number>(0);
 
   // Reusable scratch buffer & cached FFT spectrum (zero per-frame heap churn)
   const fftScratchRef = useRef<Float32Array>(new Float32Array(1024));
@@ -317,6 +348,11 @@ export function Oscilloscope({
   useEffect(() => {
     bodeResultRef.current = bodeResult;
   }, [bodeResult]);
+
+  useEffect(() => {
+    dcPlotDataRef.current = dcPlotData;
+    dcCursorRef.current = null;
+  }, [dcPlotData]);
 
   useEffect(() => {
     configRef.current = {
@@ -372,8 +408,37 @@ export function Oscilloscope({
     }
   }, []);
 
+  const updateDcCursorAtClientPos = useCallback((clientX: number, clientY: number, forceSync = false) => {
+    const canvas = canvasRef.current;
+    const data = dcPlotDataRef.current;
+    if (!canvas || !data || !data.ok) {
+      dcCursorRef.current = null;
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const sample = sampleDcPlotAtCanvasPos(
+      data,
+      clientX - rect.left,
+      clientY - rect.top,
+      rect.width,
+      rect.height,
+    );
+    dcCursorRef.current = sample;
+
+    const now = performance.now();
+    if (forceSync || now - lastDcHudSyncRef.current >= 40) {
+      setDcCursorReadout(sample);
+      lastDcHudSyncRef.current = now;
+    }
+  }, []);
+
   const handleCanvasPointerDown = useCallback((e: ReactPointerEvent<HTMLCanvasElement>) => {
     const cfg = configRef.current;
+    if (cfg.scopeMode === 'dc') {
+      updateDcCursorAtClientPos(e.clientX, e.clientY, true);
+      return;
+    }
     if (cfg.scopeMode === 'bode') {
       draggingBodeCursorRef.current = true;
       updateBodeCursorAtClientX(e.clientX, true);
@@ -404,10 +469,14 @@ export function Oscilloscope({
     } catch {
       // Ignore synthetic pointer capture errors
     }
-  }, [updateBodeCursorAtClientX]);
+  }, [updateBodeCursorAtClientX, updateDcCursorAtClientPos]);
 
   const handleCanvasPointerMove = useCallback((e: ReactPointerEvent<HTMLCanvasElement>) => {
     const cfg = configRef.current;
+    if (cfg.scopeMode === 'dc') {
+      updateDcCursorAtClientPos(e.clientX, e.clientY);
+      return;
+    }
     if (cfg.scopeMode === 'bode') {
       updateBodeCursorAtClientX(e.clientX);
       return;
@@ -435,7 +504,7 @@ export function Oscilloscope({
     if (near !== hoveringCursor) {
       setHoveringCursor(near);
     }
-  }, [hoveringCursor, updateBodeCursorAtClientX]);
+  }, [hoveringCursor, updateBodeCursorAtClientX, updateDcCursorAtClientPos]);
 
   const handleCanvasPointerEnd = useCallback((e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (draggingBodeCursorRef.current) {
@@ -1165,6 +1234,13 @@ export function Oscilloscope({
         drawXyMode();
       } else if (mode === 'fft') {
         drawFftMode();
+      } else if (mode === 'dc') {
+        const dcData = dcPlotDataRef.current;
+        const liveQPoint = computeLiveDcQPoint(dcData, latestResultRef?.current ?? null);
+        renderDcSweepToCanvas(ctx, width, height, dcData, {
+          cursorPoint: dcCursorRef.current,
+          liveQPoint,
+        });
       } else {
         renderBodePlotToCanvas(ctx, width, height, bodeResultRef.current, {
           transferLabel: cfg.transferLabel,
@@ -1181,7 +1257,7 @@ export function Oscilloscope({
       window.cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [dsoBufferRef]);
+  }, [dsoBufferRef, latestResultRef]);
 
   const ch1Freq = formatFreqParts(metrics.ch1Freq);
 
@@ -1194,7 +1270,7 @@ export function Oscilloscope({
             DSO
           </span>
 
-          {/* Sleek Mode Pill: Time | XY | FFT | Bode */}
+          {/* Sleek Mode Pill: Time | XY | FFT | Bode | DC */}
           <div
             role="tablist"
             aria-label="Oscilloscope mode"
@@ -1206,6 +1282,7 @@ export function Oscilloscope({
                 { id: 'xy', label: 'XY' },
                 { id: 'fft', label: 'FFT' },
                 { id: 'bode', label: 'Bode' },
+                { id: 'dc', label: 'DC' },
               ] as const
             ).map((m) => {
               const active = scopeMode === m.id;
@@ -1337,6 +1414,46 @@ export function Oscilloscope({
               </span>
             </div>
           )}
+
+          {/* DC Sweep Mode Controls: Output I–V | Transfer */}
+          {scopeMode === 'dc' && (
+            <div className="flex items-center gap-1 shrink-0">
+              {dcPlotData?.supportsModeToggle ? (
+                <div
+                  role="group"
+                  aria-label="DC sweep curve mode"
+                  className="flex items-center bg-[#0f141a] p-0.5 rounded border border-slate-700/75"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setDcPlotMode('output_iv')}
+                    className={`px-1.5 py-0.5 rounded text-[8.5px] font-bold font-mono-tabular cursor-pointer whitespace-nowrap ${
+                      dcPlotMode === 'output_iv'
+                        ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/50'
+                        : 'text-[#64748B] hover:text-[#CBD5E1] border border-transparent'
+                    }`}
+                  >
+                    Output I–V
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDcPlotMode('transfer')}
+                    className={`px-1.5 py-0.5 rounded text-[8.5px] font-bold font-mono-tabular cursor-pointer whitespace-nowrap ${
+                      dcPlotMode === 'transfer'
+                        ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/50'
+                        : 'text-[#64748B] hover:text-[#CBD5E1] border border-transparent'
+                    }`}
+                  >
+                    Transfer
+                  </button>
+                </div>
+              ) : (
+                <span className="text-[8.5px] font-semibold font-mono-tabular text-emerald-300/90 px-1.5 py-0.5 rounded bg-emerald-950/55 border border-emerald-500/35 shrink-0 whitespace-nowrap">
+                  DC Transfer
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -1398,6 +1515,10 @@ export function Oscilloscope({
             onPointerUp={handleCanvasPointerEnd}
             onPointerCancel={handleCanvasPointerEnd}
             onPointerLeave={() => {
+              if (scopeMode === 'dc') {
+                dcCursorRef.current = null;
+                setDcCursorReadout(null);
+              }
               if (scopeMode === 'bode' && !draggingBodeCursorRef.current) {
                 bodeCursorFreqRef.current = null;
                 setBodeCursorReadout(null);
@@ -1407,7 +1528,7 @@ export function Oscilloscope({
               }
             }}
             className={`block w-full h-full ${
-              scopeMode === 'bode'
+              scopeMode === 'bode' || scopeMode === 'dc'
                 ? 'cursor-crosshair touch-none'
                 : scopeMode === 'time' && showCursors
                   ? hoveringCursor
@@ -1416,6 +1537,37 @@ export function Oscilloscope({
                   : ''
             }`}
           />
+
+          {/* Interactive DC Sweep Cursor HUD Pill */}
+          {scopeMode === 'dc' && dcCursorReadout && dcPlotData?.ok && (
+            <div
+              data-testid="dc-cursor-hud"
+              className="pointer-events-none absolute bottom-4 left-1.5 right-1.5 flex justify-center"
+            >
+              <div className="px-2 py-0.5 rounded bg-[#071115]/92 border border-slate-600/75 font-mono-tabular text-[9px] text-[#E2E8F0] flex items-center gap-2 shadow-[0_2px_10px_rgba(0,0,0,0.65)]">
+                <span className="font-semibold" style={{ color: dcCursorReadout.color }}>
+                  {dcCursorReadout.seriesLabel}
+                </span>
+                <span>
+                  <span className="text-slate-400 font-semibold">{dcPlotData.xLabel}</span>{' '}
+                  <strong>
+                    {formatSignedValue(dcCursorReadout.x, 2)} {dcCursorReadout.xUnit}
+                  </strong>
+                </span>
+                <span>
+                  <span className="text-cyan-300 font-semibold">{dcPlotData.yLabel}</span>{' '}
+                  <strong>
+                    {formatSignedValue(dcCursorReadout.y, 2)} {dcCursorReadout.yUnit}
+                  </strong>
+                </span>
+                {dcCursorReadout.region && (
+                  <span className="text-emerald-300 font-bold uppercase text-[8px]">
+                    {dcCursorReadout.region}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Interactive Bode Cursor HUD Pill */}
           {scopeMode === 'bode' && bodeCursorReadout && bodeResult?.ok && (
@@ -1530,7 +1682,64 @@ export function Oscilloscope({
           </div>
 
           {/* Bottom Metric Cards */}
-          {scopeMode === 'bode' ? (
+          {scopeMode === 'dc' ? (
+            <div className="grid grid-cols-2 gap-1 shrink-0">
+              {/* DC Q-Point Yellow Card */}
+              <div className="rounded bg-[#161c22] border border-yellow-400/35 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(250,204,21,0.12)] min-w-0">
+                <div className="flex items-center justify-between text-[8.5px] font-semibold tracking-[0.03em] text-yellow-300 leading-none mb-0.5">
+                  <span className="truncate">
+                    {dcPlotData?.ok ? `Q · ${dcPlotData.xLabel} / ${dcPlotData.yLabel}` : 'Q-Point'}
+                  </span>
+                </div>
+                <div className="font-mono-tabular leading-tight flex items-baseline justify-between gap-0.5">
+                  <span className="whitespace-nowrap">
+                    <strong className="text-[10.5px] font-bold text-[#F1F5F9]">
+                      {dcPlotData?.ok && dcPlotData.qPoint
+                        ? formatSignedValue(dcPlotData.qPoint.x, 2)
+                        : '—'}
+                    </strong>
+                    <span className="text-[8px] font-medium text-[#94A3B8] ml-0.5">
+                      {dcPlotData?.xUnit ?? 'V'}
+                    </span>
+                  </span>
+                  <span className="whitespace-nowrap">
+                    <strong className="text-[9.5px] font-semibold text-emerald-300">
+                      {dcPlotData?.ok && dcPlotData.qPoint
+                        ? `${formatSignedValue(dcPlotData.qPoint.y, 1)}${dcPlotData.yUnit}`
+                        : '—'}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+
+              {/* DC Operating Region / Curve Count Cyan Card */}
+              <div className="rounded bg-[#161c22] border border-cyan-400/35 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(34,211,238,0.12)] min-w-0">
+                <div className="flex items-center justify-between text-[8.5px] font-semibold tracking-[0.03em] text-cyan-300 leading-none mb-0.5">
+                  <span className="truncate">
+                    {dcPlotData?.vthMarker != null ? 'V_TH · Region' : 'Region · Curves'}
+                  </span>
+                </div>
+                <div className="font-mono-tabular leading-tight flex items-baseline justify-between gap-0.5">
+                  <span className="whitespace-nowrap">
+                    <strong className="text-[10px] font-bold text-[#F1F5F9] uppercase truncate">
+                      {dcPlotData?.ok
+                        ? dcPlotData.qPoint?.region
+                          ? dcPlotData.qPoint.region.replace('_', ' ').slice(0, 6)
+                          : dcPlotData.vthMarker != null
+                            ? `${dcPlotData.vthMarker.toFixed(1)}V`
+                            : 'SWEEP'
+                        : '—'}
+                    </strong>
+                  </span>
+                  <span className="whitespace-nowrap text-[8px] font-semibold text-cyan-200 truncate">
+                    {dcPlotData?.ok
+                      ? `${dcPlotData.series.length} ${dcPlotData.series.length === 1 ? 'crv' : 'crvs'}`
+                      : 'N/A'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : scopeMode === 'bode' ? (
             <div className="grid grid-cols-2 gap-1 shrink-0">
               {/* Bode Magnitude / Cutoff Card */}
               <div className="rounded bg-[#161c22] border border-yellow-400/35 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(250,204,21,0.12)] min-w-0">

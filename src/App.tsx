@@ -113,6 +113,8 @@ export function App() {
           onChangeFuncGen={sim.updateFuncGen}
           lab08TempC={sim.lab08TempC}
           onChangeLab08TempC={sim.setLab08TempC}
+          lab10Vgs={sim.lab10Vgs}
+          onChangeLab10Vgs={sim.setLab10Vgs}
           onUpdateComponentOverride={sim.updateComponentOverride}
           dsoBufferRef={sim.dsoBufferRef}
           voltsPerDiv={sim.voltsPerDiv}
@@ -143,6 +145,7 @@ export function App() {
           metrics={sim.snapshot.metrics}
           scopeMode={sim.scopeMode}
           bodeResult={sim.bodeResult}
+          dcPlotData={sim.dcPlotData}
         />
       </>
     );
@@ -212,6 +215,8 @@ export function App() {
             result={sim.snapshot.result}
             lab08TempC={sim.lab08TempC}
             onChangeLab08TempC={sim.setLab08TempC}
+            lab10Vgs={sim.lab10Vgs}
+            onChangeLab10Vgs={sim.setLab10Vgs}
             onUpdateComponentOverride={sim.updateComponentOverride}
           />
 
@@ -440,6 +445,10 @@ export function App() {
                       bodeSpanId={sim.bodeSpanId}
                       onChangeBodeSpanId={sim.setBodeSpanId}
                       bodeResult={sim.bodeResult}
+                      dcPlotMode={sim.dcPlotMode}
+                      onChangeDcPlotMode={sim.setDcPlotMode}
+                      dcPlotData={sim.dcPlotData}
+                      latestResultRef={sim.latestResultRef}
                     />
                   </div>
                 )}
@@ -487,6 +496,7 @@ export function App() {
         metrics={sim.snapshot.metrics}
         scopeMode={sim.scopeMode}
         bodeResult={sim.bodeResult}
+        dcPlotData={sim.dcPlotData}
       />
     </div>
   );

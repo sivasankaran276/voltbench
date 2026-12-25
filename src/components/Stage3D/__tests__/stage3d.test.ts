@@ -122,4 +122,34 @@ describe('Stage3D coordinate utils & cutaway MNA physics', () => {
     expect(layout.components.some((c) => c.kind === 'dc_source')).toBe(true);
     expect(layout.components.some((c) => c.kind === 'ground')).toBe(true);
   });
+
+  it('maps NPN BJT and N-MOSFET DIY components to dedicated 3D transistor kinds with finite p1/p2/p3', () => {
+    const bjtDiy = getDiyStarterState('bjt-switch');
+    const withNmos = {
+      ...bjtDiy,
+      components: [
+        ...bjtDiy.components,
+        {
+          id: 'M1',
+          type: 'nmos' as const,
+          x: 680,
+          y: 280,
+          rotation: 0 as const,
+          params: { vth: 2.0, kp: 0.02, lambda: 0.02, maxPower: 1.0 },
+        },
+      ],
+    };
+    const layout = buildDiyBreadboardLayout(withNmos);
+    const q1 = layout.components.find((c) => c.componentId === 'Q1');
+    const m1 = layout.components.find((c) => c.componentId === 'M1');
+    expect(q1?.kind).toBe('npn_bjt');
+    expect(q1?.p3).toBeDefined();
+    expect(Number.isFinite(q1!.p3!.x)).toBe(true);
+    expect(Number.isFinite(q1!.p3!.y)).toBe(true);
+
+    expect(m1?.kind).toBe('nmos');
+    expect(m1?.p3).toBeDefined();
+    expect(Number.isFinite(m1!.p3!.x)).toBe(true);
+    expect(Number.isFinite(m1!.p3!.y)).toBe(true);
+  });
 });

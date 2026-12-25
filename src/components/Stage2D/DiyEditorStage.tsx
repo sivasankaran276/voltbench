@@ -197,6 +197,14 @@ function inferWireCurrentSource(
     } else if (comp.type === 'opamp') {
       if (ep.pinId !== 'out') return null;
       outSign = 1;
+    } else if (comp.type === 'npn_bjt') {
+      if (ep.pinId === 'collector') outSign = -1;
+      else if (ep.pinId === 'emitter') outSign = 1;
+      else return null;
+    } else if (comp.type === 'nmos') {
+      if (ep.pinId === 'drain') outSign = -1;
+      else if (ep.pinId === 'source') outSign = 1;
+      else return null;
     } else if (comp.type === 'relay') {
       if (ep.pinId === 'coilA') outSign = -1;
       else if (ep.pinId === 'coilB') outSign = 1;
@@ -306,6 +314,14 @@ function DiyComponentGlyph({
         return `${Math.round(readout?.rpm ?? 0)} RPM`;
       case 'opamp':
         return isClipping ? 'CLIPPING' : 'LM741';
+      case 'npn_bjt':
+        return !ghost && readout?.bjtRegion
+          ? readout.bjtRegion.replace('_', ' ').toUpperCase()
+          : `β=${Math.round(p.beta ?? 100)}`;
+      case 'nmos':
+        return !ghost && readout?.mosfetRegion
+          ? readout.mosfetRegion.toUpperCase()
+          : `Vth=${(p.vth ?? 2.0).toFixed(1)}V`;
       case 'diode':
         return '1N4007';
       case 'ground':
@@ -690,6 +706,73 @@ function DiyComponentGlyph({
               <text x="0" y="6" textAnchor="middle" fontFamily={SVG_MONO_FONT} fontSize="16" fontWeight="700" fill={mColor}>
                 M
               </text>
+            </>
+          );
+        })()}
+
+        {comp.type === 'npn_bjt' && (() => {
+          const region = !ghost ? readout?.bjtRegion : undefined;
+          const tColor = ghost
+            ? '#22d3ee'
+            : isOverheated
+              ? '#f87171'
+              : region === 'active'
+                ? '#34d399'
+                : region === 'saturation'
+                  ? '#38bdf8'
+                  : '#cbd5e1';
+          return (
+            <>
+              <circle cx="0" cy="0" r="22" fill="#0f172a" stroke={tColor} strokeWidth="2" />
+              {/* Base lead & vertical bar */}
+              <line x1="-40" y1="0" x2="-7" y2="0" stroke={tColor} strokeWidth="2.2" />
+              <line x1="-7" y1="-13" x2="-7" y2="13" stroke="#e2e8f0" strokeWidth="3" strokeLinecap="round" />
+              {/* Collector lead (-7,-7) -> (20,-20) -> (20,-40) */}
+              <polyline points="-7,-6 20,-22 20,-40" fill="none" stroke={tColor} strokeWidth="2.1" strokeLinejoin="round" />
+              {/* Emitter lead (-7,6) -> (20,22) -> (20,40) with outward arrow */}
+              <polyline points="-7,6 20,22 20,40" fill="none" stroke={tColor} strokeWidth="2.1" strokeLinejoin="round" />
+              <polygon points="10,10 17,20 5,18" fill={tColor} />
+              {/* Pin labels */}
+              <text x="-31" y="-5" fontFamily={SVG_MONO_FONT} fontSize="8" fontWeight="700" fill="#94a3b8">B</text>
+              <text x="25" y="-27" fontFamily={SVG_MONO_FONT} fontSize="8" fontWeight="700" fill="#38bdf8">C</text>
+              <text x="25" y="33" fontFamily={SVG_MONO_FONT} fontSize="8" fontWeight="700" fill="#34d399">E</text>
+            </>
+          );
+        })()}
+
+        {comp.type === 'nmos' && (() => {
+          const region = !ghost ? readout?.mosfetRegion : undefined;
+          const mColor = ghost
+            ? '#22d3ee'
+            : isOverheated
+              ? '#f87171'
+              : region === 'saturation'
+                ? '#34d399'
+                : region === 'triode'
+                  ? '#38bdf8'
+                  : '#a78bfa';
+          return (
+            <>
+              <circle cx="0" cy="0" r="22" fill="#0f172a" stroke={mColor} strokeWidth="2" />
+              {/* Gate lead & insulated gate bar */}
+              <line x1="-40" y1="0" x2="-10" y2="0" stroke={mColor} strokeWidth="2.2" />
+              <line x1="-10" y1="-12" x2="-10" y2="12" stroke="#e2e8f0" strokeWidth="2.2" strokeLinecap="round" />
+              {/* Broken enhancement-mode channel segments */}
+              <line x1="-4" y1="-13" x2="-4" y2="-6" stroke={mColor} strokeWidth="2.4" strokeLinecap="round" />
+              <line x1="-4" y1="-3" x2="-4" y2="3" stroke={mColor} strokeWidth="2.4" strokeLinecap="round" />
+              <line x1="-4" y1="6" x2="-4" y2="13" stroke={mColor} strokeWidth="2.4" strokeLinecap="round" />
+              {/* Drain (-4,-9) -> (20,-9) -> (20,-40) */}
+              <polyline points="-4,-9 20,-9 20,-40" fill="none" stroke={mColor} strokeWidth="2.1" strokeLinejoin="round" />
+              {/* Source (-4,9) -> (20,9) -> (20,40) */}
+              <polyline points="-4,9 20,9 20,40" fill="none" stroke={mColor} strokeWidth="2.1" strokeLinejoin="round" />
+              {/* Substrate inward arrow */}
+              <line x1="-4" y1="0" x2="20" y2="0" stroke={mColor} strokeWidth="1.6" />
+              <line x1="20" y1="0" x2="20" y2="9" stroke={mColor} strokeWidth="1.6" />
+              <polygon points="-3,0 4,-3.5 4,3.5" fill={mColor} />
+              {/* Pin labels */}
+              <text x="-31" y="-5" fontFamily={SVG_MONO_FONT} fontSize="8" fontWeight="700" fill="#a78bfa">G</text>
+              <text x="25" y="-27" fontFamily={SVG_MONO_FONT} fontSize="8" fontWeight="700" fill="#38bdf8">D</text>
+              <text x="25" y="33" fontFamily={SVG_MONO_FONT} fontSize="8" fontWeight="700" fill="#34d399">S</text>
             </>
           );
         })()}

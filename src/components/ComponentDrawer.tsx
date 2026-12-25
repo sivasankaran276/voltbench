@@ -175,7 +175,7 @@ const DRAWER_ITEMS: readonly DrawerComponentItem[] = [
     ),
   },
 
-  // 3. SEMICONDUCTORS & ICs (4)
+  // 3. SEMICONDUCTORS & ICs (6)
   {
     id: 'diode',
     componentType: 'diode',
@@ -244,6 +244,44 @@ const DRAWER_ITEMS: readonly DrawerComponentItem[] = [
             <rect x={x - 1.5} y="22" width="3" height="3.5" fill="#94a3b8" />
           </g>
         ))}
+      </svg>
+    ),
+  },
+  {
+    id: 'npn_bjt',
+    componentType: 'npn_bjt',
+    name: 'NPN BJT (2N2222)',
+    spec: 'β 100 · C/B/E',
+    category: 'semiconductors',
+    icon: (
+      <svg viewBox="0 0 64 28" className="w-11 h-5">
+        <circle cx="32" cy="14" r="10.5" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.5" />
+        <line x1="12" y1="14" x2="27" y2="14" stroke="#94a3b8" strokeWidth="2" />
+        <line x1="27" y1="7.5" x2="27" y2="20.5" stroke="#e2e8f0" strokeWidth="2.4" />
+        <line x1="27" y1="11" x2="39" y2="4" stroke="#e2e8f0" strokeWidth="1.8" />
+        <line x1="27" y1="17" x2="39" y2="24" stroke="#e2e8f0" strokeWidth="1.8" />
+        <polygon points="34,21 39.5,24.2 36.2,18.2" fill="#34d399" />
+      </svg>
+    ),
+  },
+  {
+    id: 'nmos',
+    componentType: 'nmos',
+    name: 'N-MOSFET (2N7000)',
+    spec: 'Vth 2.0V · D/G/S',
+    category: 'semiconductors',
+    icon: (
+      <svg viewBox="0 0 64 28" className="w-11 h-5">
+        <circle cx="32" cy="14" r="10.5" fill="#0f172a" stroke="#a78bfa" strokeWidth="1.5" />
+        <line x1="12" y1="18" x2="26" y2="18" stroke="#94a3b8" strokeWidth="2" />
+        <line x1="26" y1="7.5" x2="26" y2="20.5" stroke="#e2e8f0" strokeWidth="2" />
+        <line x1="29.5" y1="7" x2="29.5" y2="10.8" stroke="#a78bfa" strokeWidth="2.1" />
+        <line x1="29.5" y1="12.3" x2="29.5" y2="15.7" stroke="#a78bfa" strokeWidth="2.1" />
+        <line x1="29.5" y1="17.2" x2="29.5" y2="21" stroke="#a78bfa" strokeWidth="2.1" />
+        <line x1="29.5" y1="8.8" x2="39" y2="8.8" stroke="#e2e8f0" strokeWidth="1.8" />
+        <line x1="39" y1="8.8" x2="39" y2="4" stroke="#e2e8f0" strokeWidth="1.8" />
+        <line x1="29.5" y1="19.2" x2="39" y2="19.2" stroke="#e2e8f0" strokeWidth="1.8" />
+        <line x1="39" y1="19.2" x2="39" y2="24" stroke="#e2e8f0" strokeWidth="1.8" />
       </svg>
     ),
   },
@@ -342,7 +380,7 @@ export function ComponentDrawer({
         </div>
       ) : null}
 
-      {/* Full-height categorized parts list (4 categories, 15 student components) */}
+      {/* Full-height categorized parts list (4 categories, 17 student components) */}
       <div className="flex-1 min-h-0 overflow-y-auto vb-scroll space-y-3 pr-0.5">
         {CATEGORY_ORDER.map((cat) => {
           const items = DRAWER_ITEMS.filter((item) => item.category === cat.id);

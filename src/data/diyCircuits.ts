@@ -35,7 +35,7 @@ export const DIY_GRID_SIZE = 20;
 export const DIY_VIEWBOX = { width: 1000, height: 560 } as const;
 
 export type DiyRotation = 0 | 90 | 180 | 270;
-export type DiyStarterId = 'blank' | 'led-5v' | 'zener-5v1';
+export type DiyStarterId = 'blank' | 'led-5v' | 'zener-5v1' | 'bjt-switch';
 
 export interface DiyComponentParams {
   voltage?: number;
@@ -57,8 +57,11 @@ export interface DiyComponentParams {
   vSatNeg?: number;
   enabled?: boolean;
   beta?: number;
+  vaf?: number;
   vth?: number;
   kp?: number;
+  lambda?: number;
+  maxPower?: number;
 }
 
 export interface DiyPlacedComponent {
@@ -671,9 +674,9 @@ export function getDefaultParamsForType(type: ComponentType): DiyComponentParams
     case 'dc_motor':
       return {};
     case 'npn_bjt':
-      return { beta: 100 };
+      return { beta: 100, vaf: 100, maxPower: 0.625 };
     case 'nmos':
-      return { vth: 2.0, kp: 0.02 };
+      return { vth: 2.0, kp: 0.02, lambda: 0.02, maxPower: 1.0 };
   }
 }
 
@@ -928,6 +931,8 @@ export function inferDiyAutoProbes(
       { type: 'dc_motor', pinId: 'pos', suffix: '+' },
       { type: 'transformer', pinId: 's1', suffix: 'S1' },
       { type: 'relay', pinId: 'common', suffix: 'COM' },
+      { type: 'npn_bjt', pinId: 'collector', suffix: 'C' },
+      { type: 'nmos', pinId: 'drain', suffix: 'D' },
     ];
 
     let found: ScopeProbeDef | null = null;
@@ -1180,20 +1185,22 @@ export function compileDiyCircuit(diy: DiyCircuitState): Circuit {
         components.push({
           id,
           type: 'npn_bjt',
-          label: `${id} (NPN BJT)`,
+          label: `${id} (2N2222)`,
           terminals: {
             collector: `${id}.collector`,
             base: `${id}.base`,
             emitter: `${id}.emitter`,
           },
           beta: p.beta ?? 100,
+          vaf: p.vaf ?? 100,
+          maxPower: p.maxPower ?? 0.625,
         });
         break;
       case 'nmos':
         components.push({
           id,
           type: 'nmos',
-          label: `${id} (NMOS)`,
+          label: `${id} (2N7000)`,
           terminals: {
             drain: `${id}.drain`,
             gate: `${id}.gate`,
@@ -1201,6 +1208,8 @@ export function compileDiyCircuit(diy: DiyCircuitState): Circuit {
           },
           vth: p.vth ?? 2.0,
           kp: p.kp ?? 0.02,
+          lambda: p.lambda ?? 0.02,
+          maxPower: p.maxPower ?? 1.0,
         });
         break;
     }
@@ -1314,6 +1323,39 @@ export const DIY_STARTERS: readonly DiyStarterDefinition[] = [
       ch2Probe: { label: 'Vreg (Z1.K)', posNode: 'Z1.cathode' },
     }),
   },
+  {
+    id: 'bjt-switch',
+    label: 'BJT Switch Starter',
+    description: '5 V NPN BJT (2N2222) low-side LED switch with 10 kΩ base drive and 220 Ω collector load.',
+    createState: () => ({
+      starterId: 'bjt-switch',
+      components: [
+        { id: 'V1', type: 'dc_source', x: 180, y: 280, rotation: 0, params: { voltage: 5, enabled: true } },
+        { id: 'R1', type: 'resistor', x: 340, y: 280, rotation: 0, params: { resistance: 10000, ratedPower: 0.25 } },
+        { id: 'R2', type: 'resistor', x: 360, y: 140, rotation: 0, params: { resistance: 220, ratedPower: 0.25 } },
+        { id: 'LED1', type: 'led', x: 480, y: 180, rotation: 90, params: { vf: 2.0, maxCurrent: 0.02, color: 'red' } },
+        { id: 'Q1', type: 'npn_bjt', x: 460, y: 280, rotation: 0, params: { beta: 100, vaf: 100, maxPower: 0.625 } },
+        { id: 'GND1', type: 'ground', x: 340, y: 420, rotation: 0, params: {} },
+      ],
+      junctions: [
+        { id: 'J1', x: 260, y: 140 },
+        { id: 'J2', x: 340, y: 380 },
+      ],
+      wires: [
+        { id: 'W1', from: { kind: 'pin', componentId: 'V1', pinId: 'pos' }, to: { kind: 'junction', junctionId: 'J1' } },
+        { id: 'W2', from: { kind: 'junction', junctionId: 'J1' }, to: { kind: 'pin', componentId: 'R2', pinId: 'a' } },
+        { id: 'W3', from: { kind: 'junction', junctionId: 'J1' }, to: { kind: 'pin', componentId: 'R1', pinId: 'a' } },
+        { id: 'W4', from: { kind: 'pin', componentId: 'R2', pinId: 'b' }, to: { kind: 'pin', componentId: 'LED1', pinId: 'anode' } },
+        { id: 'W5', from: { kind: 'pin', componentId: 'LED1', pinId: 'cathode' }, to: { kind: 'pin', componentId: 'Q1', pinId: 'collector' } },
+        { id: 'W6', from: { kind: 'pin', componentId: 'R1', pinId: 'b' }, to: { kind: 'pin', componentId: 'Q1', pinId: 'base' } },
+        { id: 'W7', from: { kind: 'pin', componentId: 'Q1', pinId: 'emitter' }, to: { kind: 'junction', junctionId: 'J2' } },
+        { id: 'W8', from: { kind: 'pin', componentId: 'V1', pinId: 'neg' }, to: { kind: 'junction', junctionId: 'J2' } },
+        { id: 'W9', from: { kind: 'junction', junctionId: 'J2' }, to: { kind: 'pin', componentId: 'GND1', pinId: 'gnd' } },
+      ],
+      ch1Probe: { label: 'Base (Q1.B)', posNode: 'Q1.base' },
+      ch2Probe: { label: 'Collector (Q1.C)', posNode: 'Q1.collector' },
+    }),
+  },
 ];
 
 export function getDiyStarterState(id: DiyStarterId): DiyCircuitState {
@@ -1327,7 +1369,7 @@ export const DIY_SANDBOX_PRESET: LabPreset = {
   name: 'DIY Circuit Sandbox (Build Your Own)',
   shortName: 'DIY Sandbox (Build Your Own)',
   description:
-    'Interactive dark-studio circuit builder. Place any of the 15 essential electronic & electrical components onto the 20 px grid, route orthogonal wires, probe live DSO waveforms, inspect in 3D Bench, and share your custom circuit via URL.',
+    'Interactive dark-studio circuit builder. Place any of the 17 essential electronic & electrical components (including NPN BJT & N-MOSFET) onto the 20 px grid, route orthogonal wires, probe live DSO & DC I–V curves, inspect in 3D Bench, and share your custom circuit via URL.',
   objectives: [
     'Select components from the Parts drawer and click the canvas to place them snapped to the 20 px grid.',
     'Click any component terminal pin and click another pin (or wire) to route orthogonal wires; press R to rotate and Delete to remove.',
@@ -1352,7 +1394,7 @@ export const DIY_SANDBOX_PRESET: LabPreset = {
     },
   ],
   theoryBullets: [
-    'All 15 Parts drawer components compile live into the VoltBench MNA transient solver every timestep.',
+    'All 17 Parts drawer components (including NPN BJT and N-MOSFET) compile live into the VoltBench MNA transient solver every timestep.',
     'Wires glow warm amber/red for positive potentials, neutral slate at 0 V, and cool cyan/blue for negative voltages.',
     'Use Share Lab Link anytime to compress your entire custom DIY circuit, component values, wires, and scope probes into a shareable #lab= URL.',
   ],
