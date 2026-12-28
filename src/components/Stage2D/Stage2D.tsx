@@ -1,10 +1,12 @@
-import { AlertTriangle, Sparkles, X, Zap } from 'lucide-react';
+import { AlertTriangle, Gauge, Sparkles, X, Zap } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { RefObject } from 'react';
 import type { LabPreset, ScopeProbeDef } from '../../data/starterCircuits';
 import type { Circuit, SimulationResult } from '../../engine';
 import type { ComponentOverride, FaultQuizState, ScopeMetrics } from '../../hooks/useSimulation';
 import type { DrawerComponentItem } from '../ComponentDrawer';
+import { MultimeterWidget } from '../MultimeterWidget';
+import type { DmmState } from '../../utils/dmmMeasurement';
 import { BB_VIEWBOX } from './breadboardGeometry';
 import { BreadboardStage } from './BreadboardStage';
 import { getBreadboardLayout, getSchematicLayout } from './circuitLayouts';
@@ -17,6 +19,7 @@ import { getNodeTelemetry } from './utils';
 export interface Stage2DProps {
   mode: 'breadboard' | 'hybrid' | 'schematic';
   preset: LabPreset;
+  activeCircuit: Circuit;
   displayCircuit: Circuit;
   componentOverrides: Record<string, ComponentOverride>;
   onUpdateComponentOverride: (componentId: string, patch: ComponentOverride) => void;
@@ -34,11 +37,16 @@ export interface Stage2DProps {
   onResetProbes: () => void;
   selectedDrawerItem: DrawerComponentItem | null;
   onClearDrawerItem?: () => void;
+  dmm: DmmState;
+  onChangeDmm: (patch: Partial<DmmState>) => void;
+  highlightedComponentId?: string | null;
+  onClearHighlight?: () => void;
 }
 
 export function Stage2D({
   mode,
   preset,
+  activeCircuit,
   displayCircuit,
   componentOverrides,
   onUpdateComponentOverride,
@@ -56,6 +64,10 @@ export function Stage2D({
   onResetProbes,
   selectedDrawerItem,
   onClearDrawerItem,
+  dmm,
+  onChangeDmm,
+  highlightedComponentId = null,
+  onClearHighlight,
 }: Stage2DProps) {
   // Probe starts closed on load; opens only when user clicks a node or wire
   const [probedState, setProbedState] = useState<{ presetId: string; nodeId: string | null }>({
@@ -139,14 +151,28 @@ export function Stage2D({
   }, [displayCircuit.components, selectedComponentId]);
 
   const handleSelectNode = (nodeId: string) => {
+    onClearHighlight?.();
+    if (dmm.open && dmm.mode !== 'I') {
+      if (dmm.activeLead === 'red') {
+        onChangeDmm({ redNodeId: nodeId, activeLead: 'black' });
+      } else {
+        onChangeDmm({ blackNodeId: nodeId, activeLead: 'red' });
+      }
+      return;
+    }
     setProbedState({ presetId: preset.id, nodeId });
     setSelectedCompState({ presetId: preset.id, componentId: null });
   };
 
   const handleSelectComponent = (componentId: string) => {
+    onClearHighlight?.();
     if (faultQuiz?.active && faultQuiz.pickingMode && onDiagnoseComponent) {
       onDiagnoseComponent(componentId);
       setSelectedCompState({ presetId: preset.id, componentId: null });
+      return;
+    }
+    if (dmm.open && dmm.mode === 'I') {
+      onChangeDmm({ currentComponentId: componentId });
       return;
     }
     setSelectedCompState({ presetId: preset.id, componentId });
@@ -154,9 +180,12 @@ export function Stage2D({
   };
 
   const handleClearSelection = () => {
+    onClearHighlight?.();
     setSelectedCompState({ presetId: preset.id, componentId: null });
     setProbedState({ presetId: preset.id, nodeId: null });
   };
+
+  const effectiveSelectedComponentId = selectedComponentId ?? highlightedComponentId;
 
   const showFlowToggle = mode === 'hybrid' || mode === 'schematic';
   const isPickingDiagnosis = Boolean(faultQuiz?.active && faultQuiz.pickingMode);
@@ -207,12 +236,27 @@ export function Stage2D({
         </div>
       )}
 
-      {/* Tiny Subtle Top-Right Flow Toggle Corner Pill (Hybrid & Schematic only) */}
-      {showFlowToggle && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="absolute top-2 right-2.5 z-20"
+      {/* Top-Right Stage Overlay Controls: Compact Handheld DMM Toggle + Flow Direction Pill */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="absolute top-2 right-2.5 z-20 flex items-center gap-1.5"
+      >
+        <button
+          type="button"
+          onClick={() => onChangeDmm({ open: !dmm.open, collapsed: false })}
+          aria-pressed={dmm.open}
+          title="Toggle 4-Mode Handheld Multimeter (V / I / Ω / Continuity)"
+          className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold font-mono-tabular backdrop-blur-sm border transition-all cursor-pointer shadow-sm ${
+            dmm.open
+              ? 'bg-amber-500/20 text-amber-200 border-amber-400/60 shadow-[0_0_10px_rgba(245,158,11,0.22)]'
+              : 'bg-[#11171f]/85 text-[#CBD5E1] border-slate-700/75 hover:text-white hover:border-slate-500'
+          }`}
         >
+          <Gauge size={10} className={dmm.open ? 'text-amber-300' : 'text-cyan-300'} />
+          <span>DMM</span>
+        </button>
+
+        {showFlowToggle && (
           <div
             className="flex items-center rounded-full bg-[#11171f]/85 backdrop-blur-sm border border-slate-700/75 p-0.5 shadow-sm"
             role="group"
@@ -249,8 +293,17 @@ export function Stage2D({
               e⁻
             </button>
           </div>
-        </div>
-      )}
+        )}
+      </div>
+
+      {/* Floating Draggable 4-Mode Handheld Multimeter */}
+      <MultimeterWidget
+        dmm={dmm}
+        circuit={activeCircuit}
+        result={result}
+        onChangeDmm={onChangeDmm}
+        onClose={() => onChangeDmm({ open: false })}
+      />
 
       {/* Main Responsive Stage Canvas Frame */}
       <div className="relative w-full h-full flex items-center justify-center">
@@ -264,7 +317,10 @@ export function Stage2D({
             isRunning={isRunning}
             flowMode={flowMode}
             probedNodeId={probedNodeId}
-            selectedComponentId={selectedComponentId}
+            selectedComponentId={effectiveSelectedComponentId}
+            dmmRedNodeId={dmm.open && dmm.mode !== 'I' ? dmm.redNodeId : null}
+            dmmBlackNodeId={dmm.open && dmm.mode !== 'I' ? dmm.blackNodeId : null}
+            dmmCurrentComponentId={dmm.open && dmm.mode === 'I' ? dmm.currentComponentId : null}
             ch1Probe={ch1Probe}
             ch2Probe={ch2Probe}
             onSelectNode={handleSelectNode}
@@ -282,7 +338,10 @@ export function Stage2D({
             isRunning={isRunning}
             flowMode={flowMode}
             probedNodeId={probedNodeId}
-            selectedComponentId={selectedComponentId}
+            selectedComponentId={effectiveSelectedComponentId}
+            dmmRedNodeId={dmm.open && dmm.mode !== 'I' ? dmm.redNodeId : null}
+            dmmBlackNodeId={dmm.open && dmm.mode !== 'I' ? dmm.blackNodeId : null}
+            dmmCurrentComponentId={dmm.open && dmm.mode === 'I' ? dmm.currentComponentId : null}
             ch1Probe={ch1Probe}
             ch2Probe={ch2Probe}
             onSelectNode={handleSelectNode}

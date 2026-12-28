@@ -1,16 +1,19 @@
 import {
   Check,
   CheckCircle2,
+  ClipboardList,
   Copy,
   FileCode2,
   FileDown,
   FileSpreadsheet,
+  FileText,
   ImageDown,
   Info,
   Printer,
   RefreshCw,
   Table2,
   User,
+  Wrench,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -20,8 +23,15 @@ import type {
   FunctionGenSettings,
   LabPreset,
 } from '../data/starterCircuits';
-import type { Circuit } from '../engine';
+import { solveDC } from '../engine';
+import type { Circuit, SimulationResult } from '../engine';
 import type { AcBodeResult } from '../engine/acSolver';
+import {
+  downloadBuildListCsv,
+  downloadBuildListMarkdown,
+  generateBuildList,
+  openPrintableBomSheet,
+} from '../utils/bomExport';
 import type { DcPlotData } from '../utils/dcSweepRenderer';
 import type {
   ComponentOverride,
@@ -54,6 +64,7 @@ export interface LabReportModalProps {
   funcGen: FunctionGenSettings;
   componentOverrides: Record<string, ComponentOverride>;
   activeCircuit: Circuit;
+  result?: SimulationResult;
   dsoBufferRef: RefObject<DsoRingBuffer>;
   voltsPerDiv: number;
   timePerDiv: number;
@@ -78,6 +89,7 @@ function LabReportModalContent({
   funcGen,
   componentOverrides,
   activeCircuit,
+  result,
   dsoBufferRef,
   voltsPerDiv,
   timePerDiv,
@@ -95,6 +107,8 @@ function LabReportModalContent({
   const [busyAction, setBusyAction] = useState<'pdf' | 'csv' | 'png' | 'cir' | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [copiedCir, setCopiedCir] = useState(false);
+  const [activeSheetTab, setActiveSheetTab] = useState<'observations' | 'bom'>('observations');
+  const [checkedNets, setCheckedNets] = useState<Record<string, boolean>>({});
 
   const captureVisuals = useCallback(() => {
     setStageSvg(captureStageSvgSnapshot());
@@ -136,6 +150,15 @@ function LabReportModalContent({
         diyCircuit: activeCircuit,
       }),
     [activeCircuit, componentOverrides, funcGen, preset, psu],
+  );
+
+  const buildList = useMemo(
+    () =>
+      generateBuildList(activeCircuit, result ?? solveDC(activeCircuit), {
+        title: preset.name,
+        presetCode: preset.code,
+      }),
+    [activeCircuit, preset.code, preset.name, result],
   );
 
   const handleStudentChange = (field: keyof StudentReportMeta, value: string) => {
@@ -434,76 +457,264 @@ function LabReportModalContent({
             </div>
           </div>
 
-          {/* Live Preview of Headless Simulated vs. Bench Measured Table */}
-          <div className="vb-card rounded-lg p-3 space-y-2">
+          {/* Sheet Mode Switcher: Observation Table vs. Build It For Real (BOM & Wiring) */}
+          <div className="vb-card rounded-lg p-3 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 panel-silkscreen text-[#CBD5E1]">
-                <Table2 size={12} className="text-cyan-300" />
-                <span>Simulated vs. Bench Measured Observation Table</span>
+              <div
+                role="tablist"
+                aria-label="Lab report sheet view"
+                className="flex items-center bg-[#0f141a] p-0.5 rounded border border-slate-700/70"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeSheetTab === 'observations'}
+                  onClick={() => setActiveSheetTab('observations')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all ${
+                    activeSheetTab === 'observations'
+                      ? 'bg-[#2b3540] text-cyan-200 border border-cyan-400/35'
+                      : 'text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent'
+                  }`}
+                >
+                  <Table2 size={12} />
+                  <span>Observation Table</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeSheetTab === 'bom'}
+                  onClick={() => setActiveSheetTab('bom')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all ${
+                    activeSheetTab === 'bom'
+                      ? 'bg-[#2b3540] text-amber-200 border border-amber-400/40'
+                      : 'text-[#94A3B8] hover:text-[#F1F5F9] border border-transparent'
+                  }`}
+                >
+                  <Wrench size={12} />
+                  <span>Build It For Real (BOM &amp; Wiring)</span>
+                </button>
               </div>
-              <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
-                {observationTable.rows.length} rows · Headless MNA Solver
-              </span>
-            </div>
-            <p className="text-[11px] text-[#94A3B8]">{observationTable.sweepDescription}</p>
 
-            <div className="overflow-x-auto vb-scroll rounded-md border border-slate-700/80">
-              <table className="w-full border-collapse text-[11px] font-mono-tabular">
-                <thead>
-                  <tr className="bg-[#182029] text-[#CBD5E1]">
-                    {observationTable.columns.map((col) => {
-                      const isBench = col === 'Bench Measured' || col === '% Error';
-                      return (
-                        <th
-                          key={col}
-                          className={`px-2.5 py-2 text-left font-semibold border-b border-r border-slate-700/70 last:border-r-0 whitespace-nowrap ${
-                            isBench ? 'bg-amber-950/35 text-amber-200' : ''
-                          }`}
+              {activeSheetTab === 'observations' ? (
+                <span className="text-[10px] font-mono-tabular text-[#94A3B8]">
+                  {observationTable.rows.length} rows · Headless MNA Solver
+                </span>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadBuildListMarkdown(buildList);
+                      setStatusNotice('Build It For Real BOM & Wiring Markdown (.md) downloaded.');
+                    }}
+                    className="vb-btn px-2 py-1 rounded text-[10.5px] font-semibold text-[#F1F5F9] hover:text-cyan-200 flex items-center gap-1 cursor-pointer"
+                  >
+                    <FileText size={11} className="text-cyan-300" />
+                    <span>BOM .md</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadBuildListCsv(buildList);
+                      setStatusNotice('Build It For Real BOM & Wiring CSV (.csv) downloaded.');
+                    }}
+                    className="vb-btn px-2 py-1 rounded text-[10.5px] font-semibold text-[#F1F5F9] hover:text-emerald-200 flex items-center gap-1 cursor-pointer"
+                  >
+                    <FileSpreadsheet size={11} className="text-emerald-400" />
+                    <span>BOM .csv</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ok = openPrintableBomSheet(buildList);
+                      setStatusNotice(
+                        ok
+                          ? 'Printable BOM & Wiring Checklist opened.'
+                          : 'Popup blocked — use BOM .md or BOM .csv download instead.',
+                      );
+                    }}
+                    className="vb-btn px-2 py-1 rounded text-[10.5px] font-semibold text-[#F1F5F9] hover:text-amber-200 flex items-center gap-1 cursor-pointer"
+                  >
+                    <Printer size={11} className="text-amber-300" />
+                    <span>Print BOM</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {activeSheetTab === 'observations' ? (
+              <>
+                <p className="text-[11px] text-[#94A3B8]">{observationTable.sweepDescription}</p>
+
+                <div className="overflow-x-auto vb-scroll rounded-md border border-slate-700/80">
+                  <table className="w-full border-collapse text-[11px] font-mono-tabular">
+                    <thead>
+                      <tr className="bg-[#182029] text-[#CBD5E1]">
+                        {observationTable.columns.map((col) => {
+                          const isBench = col === 'Bench Measured' || col === '% Error';
+                          return (
+                            <th
+                              key={col}
+                              className={`px-2.5 py-2 text-left font-semibold border-b border-r border-slate-700/70 last:border-r-0 whitespace-nowrap ${
+                                isBench ? 'bg-amber-950/35 text-amber-200' : ''
+                              }`}
+                            >
+                              {col}
+                            </th>
+                          );
+                        })}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {observationTable.rows.map((row, rIdx) => (
+                        <tr
+                          key={rIdx}
+                          className="odd:bg-[#0e141c] even:bg-[#111821] hover:bg-[#17212d] transition-colors"
                         >
-                          {col}
+                          {row.map((cell, cIdx) => {
+                            const colName = observationTable.columns[cIdx] ?? '';
+                            const isBench = colName === 'Bench Measured' || colName === '% Error';
+                            const isAlert =
+                              cell.includes('OVERHEAT') ||
+                              cell.includes('OVERCURRENT') ||
+                              cell.includes('CLIPPED') ||
+                              cell.includes('CLAMPED');
+                            const isSafe =
+                              cell.startsWith('Safe') || cell === 'Linear' || cell === 'Nominal';
+
+                            return (
+                              <td
+                                key={cIdx}
+                                className={`px-2.5 py-1.5 border-b border-r border-slate-800/80 last:border-r-0 whitespace-nowrap ${
+                                  isBench
+                                    ? 'bg-amber-950/10 text-slate-600 italic min-w-[92px]'
+                                    : isAlert
+                                      ? 'text-red-300 font-semibold'
+                                      : isSafe
+                                        ? 'text-emerald-300'
+                                        : 'text-[#F1F5F9]'
+                                }`}
+                              >
+                                {isBench ? '—' : cell}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-[11px] text-[#94A3B8]">
+                  Physical bench parts ({buildList.totalPartCount} total) with 2× safety-derated wattage/voltage ratings from live simulation, plus pin-to-pin wiring checklist ({buildList.totalNets} nets).
+                </p>
+
+                {buildList.equipment.length > 0 && (
+                  <div className="rounded-md bg-[#0e141c] border border-slate-700/70 px-3 py-2 text-[11px]">
+                    <div className="text-[9.5px] font-bold uppercase tracking-[0.08em] text-cyan-300 mb-1">
+                      Bench Equipment
+                    </div>
+                    <ul className="space-y-0.5 font-mono-tabular text-[#CBD5E1]">
+                      {buildList.equipment.map((eq, idx) => (
+                        <li key={idx}>• {eq}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="overflow-x-auto vb-scroll rounded-md border border-slate-700/80">
+                  <table className="w-full border-collapse text-[11px] font-mono-tabular">
+                    <thead>
+                      <tr className="bg-[#182029] text-[#CBD5E1]">
+                        <th className="px-2.5 py-2 text-left font-semibold border-b border-r border-slate-700/70">
+                          Qty
                         </th>
+                        <th className="px-2.5 py-2 text-left font-semibold border-b border-r border-slate-700/70">
+                          Part Type
+                        </th>
+                        <th className="px-2.5 py-2 text-left font-semibold border-b border-r border-slate-700/70">
+                          Value / Spec
+                        </th>
+                        <th className="px-2.5 py-2 text-left font-semibold border-b border-r border-slate-700/70">
+                          Designators
+                        </th>
+                        <th className="px-2.5 py-2 text-left font-semibold border-b border-r border-slate-700/70">
+                          Min Rating
+                        </th>
+                        <th className="px-2.5 py-2 text-left font-semibold border-b border-slate-700/70">
+                          Notes
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {buildList.bom.map((item, idx) => (
+                        <tr
+                          key={`${item.partType}-${item.value}-${idx}`}
+                          className="odd:bg-[#0e141c] even:bg-[#111821]"
+                        >
+                          <td className="px-2.5 py-1.5 border-b border-r border-slate-800/80 font-bold text-cyan-200">
+                            {item.quantity}
+                          </td>
+                          <td className="px-2.5 py-1.5 border-b border-r border-slate-800/80 text-[#F1F5F9]">
+                            {item.partType}
+                          </td>
+                          <td className="px-2.5 py-1.5 border-b border-r border-slate-800/80 font-semibold text-amber-200">
+                            {item.value}
+                          </td>
+                          <td className="px-2.5 py-1.5 border-b border-r border-slate-800/80 text-[#CBD5E1]">
+                            {item.designators.join(', ')}
+                          </td>
+                          <td className="px-2.5 py-1.5 border-b border-r border-slate-800/80 text-emerald-300">
+                            {item.minRating}
+                          </td>
+                          <td className="px-2.5 py-1.5 border-b border-slate-800/80 text-[#94A3B8]">
+                            {item.notes}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Pin-to-Pin Wiring Checklist */}
+                <div className="rounded-md bg-[#0e141c] border border-slate-700/70 p-2.5 space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-amber-300">
+                    <ClipboardList size={12} />
+                    <span>Pin-to-Pin Wiring Checklist</span>
+                  </div>
+                  <ul className="space-y-1">
+                    {buildList.wiring.map((step) => {
+                      const done = Boolean(checkedNets[step.netId]);
+                      return (
+                        <li key={step.netId}>
+                          <label className="flex items-start gap-2 text-[11px] cursor-pointer hover:text-white">
+                            <input
+                              type="checkbox"
+                              checked={done}
+                              onChange={() =>
+                                setCheckedNets((prev) => ({
+                                  ...prev,
+                                  [step.netId]: !prev[step.netId],
+                                }))
+                              }
+                              className="mt-0.5 accent-cyan-400 cursor-pointer"
+                            />
+                            <span className={done ? 'line-through text-slate-500' : 'text-[#CBD5E1]'}>
+                              <strong className="font-mono-tabular text-[#F1F5F9]">
+                                {step.netLabel}:
+                              </strong>{' '}
+                              {step.instruction}
+                            </span>
+                          </label>
+                        </li>
                       );
                     })}
-                  </tr>
-                </thead>
-                <tbody>
-                  {observationTable.rows.map((row, rIdx) => (
-                    <tr
-                      key={rIdx}
-                      className="odd:bg-[#0e141c] even:bg-[#111821] hover:bg-[#17212d] transition-colors"
-                    >
-                      {row.map((cell, cIdx) => {
-                        const colName = observationTable.columns[cIdx] ?? '';
-                        const isBench = colName === 'Bench Measured' || colName === '% Error';
-                        const isAlert =
-                          cell.includes('OVERHEAT') ||
-                          cell.includes('OVERCURRENT') ||
-                          cell.includes('CLIPPED') ||
-                          cell.includes('CLAMPED');
-                        const isSafe = cell.startsWith('Safe') || cell === 'Linear' || cell === 'Nominal';
-
-                        return (
-                          <td
-                            key={cIdx}
-                            className={`px-2.5 py-1.5 border-b border-r border-slate-800/80 last:border-r-0 whitespace-nowrap ${
-                              isBench
-                                ? 'bg-amber-950/10 text-slate-600 italic min-w-[92px]'
-                                : isAlert
-                                  ? 'text-red-300 font-semibold'
-                                  : isSafe
-                                    ? 'text-emerald-300'
-                                    : 'text-[#F1F5F9]'
-                            }`}
-                          >
-                            {isBench ? '—' : cell}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </ul>
+                </div>
+              </div>
+            )}
           </div>
 
           {statusNotice && (

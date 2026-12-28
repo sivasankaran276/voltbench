@@ -27,6 +27,9 @@ export interface SchematicStageProps {
   flowMode: CurrentFlowMode;
   probedNodeId: string | null;
   selectedComponentId: string | null;
+  dmmRedNodeId?: string | null;
+  dmmBlackNodeId?: string | null;
+  dmmCurrentComponentId?: string | null;
   ch1Probe: ScopeProbeDef;
   ch2Probe: ScopeProbeDef;
   onSelectNode: (nodeId: string) => void;
@@ -942,6 +945,9 @@ export function SchematicStage({
   flowMode,
   probedNodeId,
   selectedComponentId,
+  dmmRedNodeId = null,
+  dmmBlackNodeId = null,
+  dmmCurrentComponentId = null,
   ch1Probe,
   ch2Probe,
   onSelectNode,
@@ -1138,7 +1144,7 @@ export function SchematicStage({
               comp={comp}
               readout={result.components[comp.id]}
               enabled={componentOverrides[comp.id]?.enabled !== false}
-              selected={selectedComponentId === comp.id}
+              selected={selectedComponentId === comp.id || dmmCurrentComponentId === comp.id}
               onSelect={() => onSelectComponent(comp.id)}
             />
           );
@@ -1154,18 +1160,24 @@ export function SchematicStage({
           const voltage = result.nodeVoltages[anchor.nodeId] ?? 0;
           const isGround = result.nodes[anchor.nodeId]?.isGround ?? anchor.nodeId === 'gnd';
           const isProbed = probedNodeId === anchor.nodeId;
+          const isDmmRed = dmmRedNodeId === anchor.nodeId;
+          const isDmmBlack = dmmBlackNodeId === anchor.nodeId;
           const isCh1 =
             ch1Probe.posNode === anchor.nodeId || ch1Probe.negNode === anchor.nodeId;
           const isCh2 = ch2Probe.posNode === anchor.nodeId;
           const vColor = voltageToColor(voltage, isGround);
 
-          const borderColor = isProbed
-            ? '#facc15'
-            : isCh2
-              ? '#22d3ee'
-              : isCh1
-                ? '#eab308'
-                : vColor;
+          const borderColor = isDmmRed
+            ? '#ef4444'
+            : isDmmBlack
+              ? '#e2e8f0'
+              : isProbed
+                ? '#facc15'
+                : isCh2
+                  ? '#22d3ee'
+                  : isCh1
+                    ? '#eab308'
+                    : vColor;
 
           return (
             <g
@@ -1228,6 +1240,40 @@ export function SchematicStage({
                   </g>
                 );
               })()}
+
+              {/* DMM Red (+) / Black (-) Lead Badges */}
+              {isDmmRed && (
+                <g transform="translate(14, 12)" pointerEvents="none">
+                  <circle r="7.5" fill="#dc2626" stroke="#fecaca" strokeWidth="1.2" />
+                  <text
+                    x="0"
+                    y="3"
+                    textAnchor="middle"
+                    fontFamily={SVG_MONO_FONT}
+                    fontSize="9"
+                    fontWeight="800"
+                    fill="#ffffff"
+                  >
+                    +
+                  </text>
+                </g>
+              )}
+              {isDmmBlack && (
+                <g transform={`translate(${isDmmRed ? -14 : 14}, 12)`} pointerEvents="none">
+                  <circle r="7.5" fill="#1e293b" stroke="#cbd5e1" strokeWidth="1.2" />
+                  <text
+                    x="0"
+                    y="3"
+                    textAnchor="middle"
+                    fontFamily={SVG_MONO_FONT}
+                    fontSize="9"
+                    fontWeight="800"
+                    fill="#f8fafc"
+                  >
+                    −
+                  </text>
+                </g>
+              )}
             </g>
           );
         })}

@@ -8,7 +8,7 @@ import {
   Columns2,
   Sparkles,
 } from 'lucide-react';
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { EquipmentRack } from './components/EquipmentRack';
 import type { RackTab } from './components/EquipmentRack';
 import type { DrawerComponentItem } from './components/ComponentDrawer';
@@ -18,12 +18,21 @@ import { LabManualDrawer } from './components/LabManualDrawer';
 import { LabReportModal } from './components/LabReportModal';
 import { LabStageOverlayControls } from './components/LabStageOverlayControls';
 import { MobileCompanionView } from './components/MobileCompanionView';
+import { INITIAL_DMM_STATE } from './utils/dmmMeasurement';
+import type { DmmState } from './utils/dmmMeasurement';
 import { Oscilloscope } from './components/Oscilloscope';
 import { DiyEditorStage, Stage2D } from './components/Stage2D';
 import { Stage3DErrorBoundary, Stage3DLoadingSkeleton } from './components/Stage3DBoundary';
 import { TopCommandBar } from './components/TopCommandBar';
 import { DIY_PRESET_ID } from './data/diyCircuits';
 import { useSimulation } from './hooks/useSimulation';
+import {
+  clearCampaignProgressStore,
+  evaluateLabGoals,
+  getCampaignProgressSnapshot,
+  subscribeCampaignProgress,
+  syncCampaignProgressGoal,
+} from './utils/labCampaign';
 
 const LazyStage3D = lazy(() =>
   import('./components/Stage3D').then((mod) => ({ default: mod.Stage3D })),
@@ -61,6 +70,54 @@ export function App() {
   const [rackCollapsed, setRackCollapsed] = useState(false);
   const [dockMode, setDockMode] = useState<BottomDockMode>('split');
   const [dockMinimized, setDockMinimized] = useState(false);
+  const [dmm, setDmm] = useState<DmmState>(INITIAL_DMM_STATE);
+  const [highlightedComponentId, setHighlightedComponentId] = useState<string | null>(null);
+  const campaignProgress = useSyncExternalStore(
+    subscribeCampaignProgress,
+    getCampaignProgressSnapshot,
+  );
+
+  const handleChangeDmm = useCallback((patch: Partial<DmmState>) => {
+    setDmm((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const handleResetCampaign = useCallback(() => {
+    clearCampaignProgressStore();
+  }, []);
+
+  const handleHighlightComponent = useCallback(
+    (componentId: string) => {
+      setHighlightedComponentId(componentId);
+      if (sim.viewMode === '3d') {
+        sim.setViewMode(sim.isDiyMode ? 'schematic' : 'breadboard');
+      }
+    },
+    [sim],
+  );
+
+  const goalEvaluation = useMemo(() => {
+    if (sim.isDiyMode) return null;
+    return evaluateLabGoals(
+      sim.activePreset.id,
+      sim.activeCircuit,
+      sim.snapshot.result,
+      sim.bodeResult,
+      sim.snapshot.metrics,
+    );
+  }, [
+    sim.activeCircuit,
+    sim.activePreset.id,
+    sim.bodeResult,
+    sim.isDiyMode,
+    sim.snapshot.metrics,
+    sim.snapshot.result,
+  ]);
+
+  // Synchronize newly achieved guided objectives to external localStorage (`voltbench.campaign.v1`)
+  useEffect(() => {
+    if (!goalEvaluation || sim.faultInjection || sim.isDiyMode) return;
+    syncCampaignProgressGoal(sim.activePreset.id, goalEvaluation);
+  }, [goalEvaluation, sim.activePreset.id, sim.faultInjection, sim.isDiyMode]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -73,6 +130,14 @@ export function App() {
 
   const handleSelectPreset = (nextId: string) => {
     sim.selectPreset(nextId);
+    setHighlightedComponentId(null);
+    setDmm((prev) => ({
+      ...prev,
+      redNodeId: null,
+      blackNodeId: nextId === DIY_PRESET_ID ? null : 'gnd',
+      currentComponentId: null,
+      activeLead: 'red',
+    }));
     if (nextId === DIY_PRESET_ID) {
       setRackTab('parts');
       setRackCollapsed(false);
@@ -136,6 +201,7 @@ export function App() {
           funcGen={sim.funcGen}
           componentOverrides={sim.componentOverrides}
           activeCircuit={sim.activeCircuit}
+          result={sim.snapshot.result}
           dsoBufferRef={sim.dsoBufferRef}
           voltsPerDiv={sim.voltsPerDiv}
           timePerDiv={sim.timePerDiv}
@@ -249,6 +315,7 @@ export function App() {
           ) : sim.isDiyMode ? (
             <DiyEditorStage
               diyState={sim.diyState}
+              activeCircuit={sim.activeCircuit}
               displayCircuit={sim.displayCircuit}
               result={sim.snapshot.result}
               latestResultRef={sim.latestResultRef}
@@ -275,11 +342,16 @@ export function App() {
               onDeleteWire={sim.deleteDiyWire}
               onUndo={sim.undoDiy}
               onClear={sim.clearDiy}
+              dmm={dmm}
+              onChangeDmm={handleChangeDmm}
+              highlightedComponentId={highlightedComponentId}
+              onClearHighlight={() => setHighlightedComponentId(null)}
             />
           ) : (
             <Stage2D
               mode={sim.viewMode}
               preset={sim.activePreset}
+              activeCircuit={sim.activeCircuit}
               displayCircuit={sim.displayCircuit}
               componentOverrides={sim.componentOverrides}
               onUpdateComponentOverride={sim.updateComponentOverride}
@@ -297,6 +369,10 @@ export function App() {
               onResetProbes={sim.resetProbes}
               selectedDrawerItem={selectedDrawerItem}
               onClearDrawerItem={() => setSelectedDrawerItem(null)}
+              dmm={dmm}
+              onChangeDmm={handleChangeDmm}
+              highlightedComponentId={highlightedComponentId}
+              onClearHighlight={() => setHighlightedComponentId(null)}
             />
           )}
 
@@ -463,6 +539,14 @@ export function App() {
                       explanation={sim.snapshot.result.explanation}
                       faults={sim.snapshot.result.faults}
                       converged={sim.snapshot.result.converged}
+                      circuit={sim.activeCircuit}
+                      result={sim.snapshot.result}
+                      presetId={sim.activePreset.id}
+                      bodeResult={sim.bodeResult}
+                      metrics={sim.snapshot.metrics}
+                      goalEvaluation={goalEvaluation}
+                      campaignProgress={campaignProgress}
+                      onHighlightComponent={handleHighlightComponent}
                     />
                   </div>
                 )}
@@ -477,6 +561,9 @@ export function App() {
         onClose={() => setLabManualOpen(false)}
         preset={sim.activePreset}
         faultInjection={sim.faultInjection}
+        goalEvaluation={goalEvaluation}
+        campaignProgress={campaignProgress}
+        onResetCampaign={handleResetCampaign}
       />
 
       <LabReportModal

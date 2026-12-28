@@ -6,6 +6,7 @@ import {
   Copy,
   Eraser,
   FolderOpen,
+  Gauge,
   RotateCw,
   Save,
   Sparkles,
@@ -48,6 +49,8 @@ import {
 } from '../../utils/savedCircuits';
 import type { SavedCircuitEntry } from '../../utils/savedCircuits';
 import type { DrawerComponentItem } from '../ComponentDrawer';
+import { MultimeterWidget } from '../MultimeterWidget';
+import type { DmmState } from '../../utils/dmmMeasurement';
 import { polylineToSvgPath } from './breadboardGeometry';
 import type { Point2D } from './breadboardGeometry';
 import { ComponentQuickEdit } from './ComponentQuickEdit';
@@ -67,6 +70,7 @@ import {
 
 export interface DiyEditorStageProps {
   diyState: DiyCircuitState;
+  activeCircuit: Circuit;
   displayCircuit: Circuit;
   result: SimulationResult;
   latestResultRef: RefObject<SimulationResult | null>;
@@ -93,6 +97,10 @@ export interface DiyEditorStageProps {
   onDeleteWire: (wireId: string) => void;
   onUndo: () => void;
   onClear: () => void;
+  dmm: DmmState;
+  onChangeDmm: (patch: Partial<DmmState>) => void;
+  highlightedComponentId?: string | null;
+  onClearHighlight?: () => void;
 }
 
 const SVG_MONO_FONT = "'JetBrains Mono', ui-monospace, Consolas, monospace";
@@ -837,6 +845,7 @@ function DiyComponentGlyph({
 
 export function DiyEditorStage({
   diyState,
+  activeCircuit,
   displayCircuit,
   result,
   latestResultRef,
@@ -863,6 +872,10 @@ export function DiyEditorStage({
   onDeleteWire,
   onUndo,
   onClear,
+  dmm,
+  onChangeDmm,
+  highlightedComponentId = null,
+  onClearHighlight,
 }: DiyEditorStageProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const flowLayerRef = useRef<SVGGElement>(null);
@@ -1416,6 +1429,18 @@ export function DiyEditorStage({
     setSelectedWireId(null);
   };
 
+  const placeDmmLeadOnNode = useCallback(
+    (nodeId: string) => {
+      onClearHighlight?.();
+      if (dmm.activeLead === 'red') {
+        onChangeDmm({ redNodeId: nodeId, activeLead: 'black' });
+      } else {
+        onChangeDmm({ blackNodeId: nodeId, activeLead: 'red' });
+      }
+    },
+    [dmm.activeLead, onChangeDmm, onClearHighlight],
+  );
+
   const handleEndpointPointerDown = (e: ReactPointerEvent, endpoint: DiyWireEndpoint) => {
     e.stopPropagation();
     if (e.button !== 0) return;
@@ -1423,6 +1448,12 @@ export function DiyEditorStage({
     dragRef.current = null;
     if (selectedDrawerItem) {
       onClearDrawerItem();
+    }
+
+    if (dmm.open && dmm.mode !== 'I' && !wireToolActive && !wireStart) {
+      placeDmmLeadOnNode(getDiyEndpointNodeId(endpoint));
+      markSuppressCanvasClick();
+      return;
     }
 
     const pt = clientToSvgPoint(e.clientX, e.clientY);
@@ -1514,6 +1545,14 @@ export function DiyEditorStage({
     if (selectedDrawerItem) {
       onClearDrawerItem();
     }
+    if (dmm.open && dmm.mode !== 'I' && !wireToolActive) {
+      const entry = routedWires.find((w) => w.wire.id === wireId);
+      if (entry) {
+        placeDmmLeadOnNode(entry.nodeId);
+        return;
+      }
+    }
+    onClearHighlight?.();
     setSelectedWireId(wireId);
     setSelectedComponentId(null);
   };
@@ -1525,6 +1564,12 @@ export function DiyEditorStage({
       return;
     }
     e.stopPropagation();
+    onClearHighlight?.();
+    if (dmm.open && dmm.mode === 'I' && !wireToolActive) {
+      onChangeDmm({ currentComponentId: comp.id });
+      markSuppressCanvasClick();
+      return;
+    }
     if (wireToolActive || selectedDrawerItem) return;
     const pt = clientToSvgPoint(e.clientX, e.clientY);
     if (!pt) return;
@@ -1910,13 +1955,28 @@ export function DiyEditorStage({
           </button>
         </div>
 
-        {/* Top-Right Current Flow Direction Pill */}
+        {/* Top-Right DMM Toggle + Current Flow Direction Pill */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onPointerUp={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          className="absolute top-2.5 right-3 z-20"
+          className="absolute top-2.5 right-3 z-20 flex items-center gap-1.5"
         >
+          <button
+            type="button"
+            onClick={() => onChangeDmm({ open: !dmm.open, collapsed: false })}
+            aria-pressed={dmm.open}
+            title="Toggle 4-Mode Handheld Multimeter (V / I / Ω / Continuity)"
+            className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold font-mono-tabular backdrop-blur-sm border transition-all cursor-pointer shadow-sm ${
+              dmm.open
+                ? 'bg-amber-500/20 text-amber-200 border-amber-400/60 shadow-[0_0_10px_rgba(245,158,11,0.22)]'
+                : 'bg-[#11171f]/88 text-[#CBD5E1] border-slate-700/75 hover:text-white hover:border-slate-500'
+            }`}
+          >
+            <Gauge size={10} className={dmm.open ? 'text-amber-300' : 'text-cyan-300'} />
+            <span>DMM</span>
+          </button>
+
           <div
             className="flex items-center rounded-full bg-[#11171f]/88 backdrop-blur-sm border border-slate-700/75 p-0.5 shadow-sm"
             role="group"
@@ -1952,6 +2012,15 @@ export function DiyEditorStage({
             </button>
           </div>
         </div>
+
+        {/* Floating Draggable 4-Mode Handheld Multimeter */}
+        <MultimeterWidget
+          dmm={dmm}
+          circuit={activeCircuit}
+          result={result}
+          onChangeDmm={onChangeDmm}
+          onClose={() => onChangeDmm({ open: false })}
+        />
 
         {/* Main Interactive Dark-Studio SVG Canvas */}
         <svg
@@ -2139,7 +2208,10 @@ export function DiyEditorStage({
           {/* Placed DIY Components (layered BELOW interactive pins & junctions) */}
           <g className="diy-components-layer">
             {diyState.components.map((comp) => {
-              const isSelected = activeSelectedCompId === comp.id;
+              const isSelected =
+                activeSelectedCompId === comp.id ||
+                highlightedComponentId === comp.id ||
+                (dmm.open && dmm.mode === 'I' && dmm.currentComponentId === comp.id);
               return (
                 <g
                   key={comp.id}
@@ -2283,6 +2355,8 @@ export function DiyEditorStage({
                 activeSnapTarget?.kind === 'endpoint' &&
                 areDiyEndpointsEqual(activeSnapTarget.endpoint, ep);
               const showHint = isHover || isStart || isSnapped || wireToolActive || Boolean(wireStart);
+              const isDmmRed = dmm.open && dmm.mode !== 'I' && dmm.redNodeId === pin.nodeId;
+              const isDmmBlack = dmm.open && dmm.mode !== 'I' && dmm.blackNodeId === pin.nodeId;
 
               return (
                 <g
@@ -2338,6 +2412,38 @@ export function DiyEditorStage({
                         fill={isSnapped ? '#86efac' : '#e2e8f0'}
                       >
                         {pin.componentId}.{pin.label}
+                      </text>
+                    </g>
+                  )}
+                  {isDmmRed && (
+                    <g transform="translate(12, 10)" pointerEvents="none">
+                      <circle r="7" fill="#dc2626" stroke="#fecaca" strokeWidth="1.2" />
+                      <text
+                        x="0"
+                        y="2.8"
+                        textAnchor="middle"
+                        fontFamily={SVG_MONO_FONT}
+                        fontSize="8.5"
+                        fontWeight="800"
+                        fill="#ffffff"
+                      >
+                        +
+                      </text>
+                    </g>
+                  )}
+                  {isDmmBlack && (
+                    <g transform={`translate(${isDmmRed ? -12 : 12}, 10)`} pointerEvents="none">
+                      <circle r="7" fill="#1e293b" stroke="#cbd5e1" strokeWidth="1.2" />
+                      <text
+                        x="0"
+                        y="2.8"
+                        textAnchor="middle"
+                        fontFamily={SVG_MONO_FONT}
+                        fontSize="8.5"
+                        fontWeight="800"
+                        fill="#f8fafc"
+                      >
+                        −
                       </text>
                     </g>
                   )}

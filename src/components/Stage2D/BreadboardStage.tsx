@@ -40,6 +40,9 @@ export interface BreadboardStageProps {
   flowMode: CurrentFlowMode;
   probedNodeId: string | null;
   selectedComponentId: string | null;
+  dmmRedNodeId?: string | null;
+  dmmBlackNodeId?: string | null;
+  dmmCurrentComponentId?: string | null;
   ch1Probe: ScopeProbeDef;
   ch2Probe: ScopeProbeDef;
   onSelectNode: (nodeId: string) => void;
@@ -2063,6 +2066,9 @@ export function BreadboardStage({
   selectedComponentId,
   ch1Probe,
   ch2Probe,
+  dmmRedNodeId = null,
+  dmmBlackNodeId = null,
+  dmmCurrentComponentId = null,
   onSelectNode,
   onSelectComponent,
   onClearSelection,
@@ -2284,7 +2290,8 @@ export function BreadboardStage({
           const comp = compById.get(placement.componentId);
           if (!comp) return null;
           const readout = result.components[comp.id];
-          const selected = selectedComponentId === comp.id;
+          const selected =
+            selectedComponentId === comp.id || dmmCurrentComponentId === comp.id;
           const isEnabled = componentOverrides[comp.id]?.enabled !== false;
 
           if ((placement.kind === 'npn_bjt' || placement.kind === 'nmos') && (comp.type === 'npn_bjt' || comp.type === 'nmos')) {
@@ -2552,16 +2559,22 @@ export function BreadboardStage({
       <g>
         {layout.nodes.map((anchor) => {
           const isProbed = probedNodeId === anchor.nodeId;
+          const isDmmRed = dmmRedNodeId === anchor.nodeId;
+          const isDmmBlack = dmmBlackNodeId === anchor.nodeId;
           const isCh1 =
             ch1Probe.posNode === anchor.nodeId || ch1Probe.negNode === anchor.nodeId;
           const isCh2 = ch2Probe.posNode === anchor.nodeId;
-          const ringColor = isProbed
-            ? '#facc15'
-            : isCh2
-              ? '#22d3ee'
-              : isCh1
-                ? '#eab308'
-                : '#64748b';
+          const ringColor = isDmmRed
+            ? '#ef4444'
+            : isDmmBlack
+              ? '#e2e8f0'
+              : isProbed
+                ? '#facc15'
+                : isCh2
+                  ? '#22d3ee'
+                  : isCh1
+                    ? '#eab308'
+                    : '#64748b';
 
           return (
             <g
@@ -2613,6 +2626,40 @@ export function BreadboardStage({
                   </g>
                 );
               })()}
+
+              {/* DMM Red (+) / Black (-) Lead Badges */}
+              {isDmmRed && (
+                <g transform="translate(15, 11)" pointerEvents="none">
+                  <circle r="7.5" fill="#dc2626" stroke="#fecaca" strokeWidth="1.2" />
+                  <text
+                    x="0"
+                    y="3"
+                    textAnchor="middle"
+                    fontFamily={SVG_MONO_FONT}
+                    fontSize="9"
+                    fontWeight="800"
+                    fill="#ffffff"
+                  >
+                    +
+                  </text>
+                </g>
+              )}
+              {isDmmBlack && (
+                <g transform={`translate(${isDmmRed ? -15 : 15}, 11)`} pointerEvents="none">
+                  <circle r="7.5" fill="#1e293b" stroke="#cbd5e1" strokeWidth="1.2" />
+                  <text
+                    x="0"
+                    y="3"
+                    textAnchor="middle"
+                    fontFamily={SVG_MONO_FONT}
+                    fontSize="9"
+                    fontWeight="800"
+                    fill="#f8fafc"
+                  >
+                    −
+                  </text>
+                </g>
+              )}
             </g>
           );
         })}
